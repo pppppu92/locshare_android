@@ -13,10 +13,10 @@ class UploadPolicyTest {
     }
 
     @Test(timeout = 5000)
-    fun successfulUploadWaitsForTierMaxDelay() {
+    fun successfulUploadWaitsForTierMaxDelayWithJitterTolerance() {
         val status = UploadStatus().next(true, 1_000L)
-        assertFalse(shouldUpload(status, 1_000L + 119_999L, SpeedTier.WALKING, force = false))
-        assertTrue(shouldUpload(status, 1_000L + 120_000L, SpeedTier.WALKING, force = false))
+        assertFalse(shouldUpload(status, 1_000L + 117_999L, SpeedTier.WALKING, force = false))
+        assertTrue(shouldUpload(status, 1_000L + 118_000L, SpeedTier.WALKING, force = false))
     }
 
     @Test(timeout = 5000)

@@ -26,10 +26,10 @@ fun isStale(nowMillis: Long, thenMillis: Long, thresholdMillis: Long = STALE_THR
 
 /**
  * 速度（m/s）を「時速○km」の表示にする（四捨五入）。
- * 速度が不明（null）・負の値・NaN の場合は null
+ * 速度が不明（null）・負の値・有限でない値の場合は null
  */
 fun formatSpeed(mps: Double?): String? {
-    if (mps == null || mps.isNaN() || mps < 0) return null
+    if (mps == null || !mps.isFinite() || mps < 0) return null
     return "時速${(mps * 3.6).roundToInt()}km"
 }
 

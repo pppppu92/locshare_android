@@ -35,8 +35,10 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,6 +74,12 @@ class LocationForegroundService : Service() {
     // 移動速度の段階 (recordMutex 内でのみ更新。stopMonitoring でのリセットを除く)
     private var tierState = TierState()
     @Volatile private var activeTier = SpeedTier.WALKING
+    // 静止を判定する基準点と、最後に段階の判定に使った測位の時刻
+    // (recordMutex 内でのみ更新。startMonitoring でのリセットを除く)
+    private var anchor: FixSample? = null
+    private var lastProcessedNanos: Long? = null
+    // 失敗した送信を再試行するタイマー (uploadMutex 内でのみ更新。stopMonitoring での取り消しを除く)
+    @Volatile private var retryJob: Job? = null
     // 端末の位置情報が取得できているか (通知の表示に使う)
     @Volatile private var locationAvailable = true
     // 前回取得した各メンバーの速度段階 (uploadMutex 内でのみ更新。startMonitoring でのリセットを除く)
@@ -86,6 +94,8 @@ class LocationForegroundService : Service() {
                         if (!_isRunning.value) return@withLock false
                         var lastId: Long? = null
                         result.locations.sortedBy { it.elapsedRealtimeNanos }.forEach {
+                            // 早く届いた測位で加速していなければ保存も送信もしない
+                            if (!updateTier(it.toFixSample())) return@forEach
                             lastId = locationLogDao.insert(
                                 LocationLog(
                                     latitude = it.latitude,
@@ -94,8 +104,8 @@ class LocationForegroundService : Service() {
                                     timestamp = it.time
                                 )
                             )
-                            tierState = nextTierState(tierState, it.toFixSample())
                         }
+                        if (lastId == null) return@withLock false
                         // アップロードされるのは最新の測位のみのため、それより古いログは削除する
                         lastId?.let { locationLogDao.deleteOlderThan(it) }
                         val tierChanged = tierState.tier != activeTier
@@ -119,24 +129,7 @@ class LocationForegroundService : Service() {
                             false
                         }
                     }
-                    if (upload && uploadMutex.tryLock()) {
-                        try {
-                            val now = System.currentTimeMillis()
-                            uploadPending()?.let { _uploadStatus.value = _uploadStatus.value.next(it, now) }
-                            updateNotification()
-                            // 送信の成否にかかわらず、同じタイミングで他のメンバーの移動開始を確認する (全件取得は間引く)
-                            if (shouldCheckMembers(lastMemberCheckAt, now)) {
-                                lastMemberCheckAt = now
-                                try {
-                                    checkMemberMoves()
-                                } catch (e: Exception) {
-                                    Log.e(TAG, "Error checking member moves", e)
-                                }
-                            }
-                        } finally {
-                            uploadMutex.unlock()
-                        }
-                    }
+                    if (upload) uploadAndCheckMembers()
                 } catch (e: Exception) {
                     Log.e(TAG, "Error recording location", e)
                 }
@@ -149,6 +142,72 @@ class LocationForegroundService : Service() {
             if (available != locationAvailable) {
                 locationAvailable = available
                 if (_isRunning.value) updateNotification()
+            }
+        }
+    }
+
+    // 1 件の測位を速度段階と静止の判定に反映する (recordMutex 内で呼ぶ)
+    // 保存と送信の対象にするなら true、早く届いた測位で段階が変わらなければ false
+    private fun updateTier(fix: FixSample): Boolean {
+        val previousTier = tierState.tier
+        // 他のアプリの測位などで段階の間隔より早く届いた測位は、加速したかどうかだけを判定する
+        // (通常の測位も時刻が揺れるため、間隔の半分より短いものだけを対象にする)
+        val early = lastProcessedNanos?.let {
+            (fix.elapsedRealtimeNanos - it) / 1_000_000 < previousTier.intervalMillis / 2
+        } ?: false
+        val updated = if (early) earlyRaise(tierState, fix) else nextTierState(tierState, fix)
+        val result = applyStationary(anchor, previousTier, updated, fix)
+        anchor = result.anchor
+        tierState = result.state
+        if (early && tierState.tier == previousTier) return false
+        lastProcessedNanos = fix.elapsedRealtimeNanos
+        return true
+    }
+
+    // 最新の測位を送信し、同じタイミングで他のメンバーの移動を確認する。送信中なら何もしない
+    private suspend fun uploadAndCheckMembers() {
+        if (!uploadMutex.tryLock()) return
+        try {
+            val now = System.currentTimeMillis()
+            uploadPending()?.let {
+                _uploadStatus.value = _uploadStatus.value.next(it, now)
+                scheduleRetry()
+            }
+            updateNotification()
+            // 送信の成否にかかわらず、同じタイミングで他のメンバーの移動開始を確認する (全件取得は間引く)
+            if (shouldCheckMembers(lastMemberCheckAt, now)) {
+                lastMemberCheckAt = now
+                try {
+                    checkMemberMoves()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error checking member moves", e)
+                }
+            }
+        } finally {
+            uploadMutex.unlock()
+        }
+    }
+
+    // 失敗していれば、次の測位を待たずに、待ち時間の後で最新の測位を再送する (uploadMutex 内で呼ぶ)
+    private fun scheduleRetry() {
+        retryJob?.cancel()
+        val failures = _uploadStatus.value.consecutiveFailures
+        if (!_isRunning.value || failures == 0 || !sheetsUploader.isConfigured) return
+        retryJob = serviceScope.launch {
+            delay(retryDelayMillis(failures))
+            // 送信後の再予約がこのタイマーを取り消しても送信処理が中断しないよう、別のジョブで送信する
+            serviceScope.launch {
+                try {
+                    val status = _uploadStatus.value
+                    // 待つ間に別の契機で送信されていれば何もしない
+                    if (_isRunning.value && status.consecutiveFailures > 0 &&
+                        shouldUpload(status, System.currentTimeMillis(), activeTier, force = false)
+                    ) {
+                        uploadAndCheckMembers()
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error retrying upload", e)
+                }
             }
         }
     }
@@ -207,6 +266,8 @@ class LocationForegroundService : Service() {
         locationAvailable = true
         tierState = TierState()
         activeTier = SpeedTier.WALKING
+        anchor = null
+        lastProcessedNanos = null
         knownTiers = null
         lastMemberCheckAt = 0L
         // 再開直後は失敗の待ちを解除し、次の測位で必ずアップロードする
@@ -242,7 +303,10 @@ class LocationForegroundService : Service() {
     private fun startLocationUpdates() {
         // 静止中でも段階を再判定できるよう、最小移動距離は設定しない
         val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, activeTier.intervalMillis)
-            .setMaxUpdateDelayMillis(activeTier.maxDelayMillis)
+            // 静止中は動き出しに早く気づけるよう、測位をまとめずに受け取る
+            .setMaxUpdateDelayMillis(if (activeTier == SpeedTier.STATIONARY) 0L else activeTier.maxDelayMillis)
+            // 他のアプリが測位したときは、その結果も受け取って加速の判定に使う (自分からの測位は増えない)
+            .setMinUpdateIntervalMillis(MIN_UPDATE_INTERVAL_MILLIS)
             .build()
         try {
             fusedLocationClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
@@ -271,7 +335,10 @@ class LocationForegroundService : Service() {
     private suspend fun uploadPending(): Boolean? {
         val logs = locationLogDao.getAll()
         if (logs.isEmpty()) return null
-        val success = sheetsUploader.upload(logs, activeTier.name, tierState.smoothedMps)
+        val tier = activeTier
+        // 静止を伝える送信では速度を 0 にする
+        val speed = if (tier == SpeedTier.STATIONARY) 0.0 else tierState.smoothedMps
+        val success = sheetsUploader.upload(logs, tier.name, speed)
         if (success) {
             locationLogDao.deleteByIds(logs.map { it.id })
         }
@@ -333,6 +400,7 @@ class LocationForegroundService : Service() {
             _isRunning.value = false
             fusedLocationClient.removeLocationUpdates(locationCallback)
         }
+        retryJob?.cancel()
         prefs.edit().putBoolean(KEY_MONITORING, false).apply()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -410,12 +478,15 @@ class LocationForegroundService : Service() {
         private const val PREFS_NAME = "location_service"
         private const val KEY_MONITORING = "monitoring"
 
+        /** 他のアプリの測位も含めて、測位を受け取る最短の間隔 */
+        private const val MIN_UPDATE_INTERVAL_MILLIS = 10_000L
+
         /** メンバーの移動確認 (全件取得) の最短間隔 */
         const val MEMBER_CHECK_MIN_INTERVAL_MILLIS = 120_000L
 
-        /** 前回の確認から最短間隔が過ぎていれば、メンバーの移動を確認する */
+        /** 前回の確認から最短間隔が過ぎているか、時計が過去に戻っていれば、メンバーの移動を確認する */
         fun shouldCheckMembers(lastCheckAt: Long, now: Long): Boolean =
-            now - lastCheckAt >= MEMBER_CHECK_MIN_INTERVAL_MILLIS
+            now < lastCheckAt || now - lastCheckAt >= MEMBER_CHECK_MIN_INTERVAL_MILLIS
 
         /** intent が null（システムによる再起動）の場合、前回の監視状態に応じて再開または停止する */
         fun resolveAction(action: String?, wasMonitoring: Boolean): String? =

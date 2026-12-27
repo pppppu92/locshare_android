@@ -33,6 +33,13 @@ class SettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_MOVE_NOTIFICATION, enabled).apply()
     }
 
+    /** 地図を自動更新するか。既定はオン */
+    fun isMapAutoRefreshEnabled(): Boolean = prefs.getBoolean(KEY_MAP_AUTO_REFRESH, true)
+
+    fun setMapAutoRefreshEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MAP_AUTO_REFRESH, enabled).apply()
+    }
+
     /** この端末を識別する安定したランダムID。初回呼び出し時に生成して保存する */
     fun getDeviceId(): String {
         prefs.getString(KEY_DEVICE_ID, null)?.let { return it }
@@ -56,6 +63,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_MOVE_NOTIFICATION = "move_notification"
         private const val KEY_MAP_CENTER = "map_center"
+        private const val KEY_MAP_AUTO_REFRESH = "map_auto_refresh"
 
         private const val GAS_URL_PREFIX = "https://script.google.com/"
         private const val GAS_URL_SUFFIX = "/exec"

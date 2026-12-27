@@ -86,13 +86,13 @@ Each install gets a random device id (stored in SharedPreferences) that identifi
 
   | Tier (`tier` column) | Speed | Fix interval | OS batching / upload interval |
   |---|---|---|---|
-  | STATIONARY | < 0.5 m/s | 10 min | 20 min |
+  | STATIONARY | < 0.5 m/s | 10 min (no batching) | 20 min |
   | WALKING (initial) | < 2.2 m/s | 1 min | 2 min |
   | CYCLING | < 7 m/s | 30 s | 1 min |
   | VEHICLE | ≥ 7 m/s | 15 s | 15 s |
 
-  Faster tiers apply immediately; slower tiers after 3 consecutive slower estimates.
-- Only the newest pending fix is sent (overwriting the member's row) at the tier's upload interval and right after a tier change; older pending fixes are discarded after a successful upload. Failed uploads are retried on the next fix.
+  Faster tiers apply immediately; slower tiers after 3 consecutive slower estimates, or STATIONARY after 5 min within 100 m. While stationary, the location is checked every 10 min, so leaving can take about that long to show up.
+- Only the newest pending fix is sent (overwriting the member's row) at the tier's upload interval and right after a tier change; older pending fixes are discarded after a successful upload. Failed uploads are retried with exponential backoff (30 s up to 10 min).
 - Each upload also sends the smoothed speed estimate (`speed_mps`, m/s; empty until the first estimate). The Map tab shows it as km/h (時速○km) next to each member.
 - A member whose row is older than 30 min is shown as 更新停止中 (dimmed, warning color), or as 静止中 if its tier is STATIONARY; no speed is shown then.
-- The Map tab loads all rows when opened, every 30 s while it stays open (paused after 10 min without interaction), and when the refresh button is tapped (OpenStreetMap tiles via osmdroid, no API key).
+- The Map tab loads all rows when opened, every 60 s while it stays open (30 s while another member is in a vehicle; paused after 10 min without interaction; can be turned off with the 地図の自動更新 toggle), and when the refresh button is tapped (OpenStreetMap tiles via osmdroid, no API key).

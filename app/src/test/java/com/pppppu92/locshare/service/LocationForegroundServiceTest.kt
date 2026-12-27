@@ -26,5 +26,7 @@ class LocationForegroundServiceTest {
         assertEquals(true, LocationForegroundService.shouldCheckMembers(0L, 1_000_000L))
         assertEquals(false, LocationForegroundService.shouldCheckMembers(1_000_000L, 1_100_000L))
         assertEquals(true, LocationForegroundService.shouldCheckMembers(1_000_000L, 1_120_000L))
+        // 時計が過去に戻った場合は即時に確認する
+        assertEquals(true, LocationForegroundService.shouldCheckMembers(1_000_000L, 999_999L))
     }
 }

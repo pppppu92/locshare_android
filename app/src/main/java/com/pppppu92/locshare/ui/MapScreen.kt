@@ -2,6 +2,7 @@ package com.pppppu92.locshare.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,12 +15,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -33,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import com.pppppu92.locshare.data.SettingsRepository
 import com.pppppu92.locshare.network.SharedLocation
 import kotlinx.coroutines.delay
@@ -48,8 +52,8 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 全端末で一定間隔で自動更新する（ミリ秒） */
-private const val MAP_REFRESH_INTERVAL_MS = 30_000L
+/** 取得の合間に経過時間の表示を進める間隔（ミリ秒） */
+private const val ELAPSED_TICK_MS = 30_000L
 
 /** 操作がこの時間なければ自動更新を止める（ミリ秒） */
 private const val MAP_IDLE_TIMEOUT_MS = 10 * 60_000L
@@ -62,6 +66,10 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
     val loadError by viewModel.loadError.collectAsState()
     val lastInteractionAt by viewModel.lastInteractionAt.collectAsState()
     val mapCenterText by viewModel.mapCenter.collectAsState()
+    val autoRefreshSetting by viewModel.mapAutoRefreshEnabled.collectAsState()
+    // TV は閲覧専用で切り替えを表示しないため、常に自動更新する
+    val autoRefreshEnabled = isTv || autoRefreshSetting
+    val lifecycleOwner = LocalLifecycleOwner.current
     // 設定された地図の中心（未設定なら null）
     val center = remember(mapCenterText) {
         SettingsRepository.parseMapCenter(mapCenterText)?.let { GeoPoint(it.first, it.second) }
@@ -69,16 +77,35 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
     // 長時間操作がなく自動更新を停止しているか
     var autoRefreshPaused by remember { mutableStateOf(false) }
 
-    // 全端末で一定間隔で自動更新する（画面を離れるとこの effect はキャンセルされる）
-    LaunchedEffect(Unit) {
-        viewModel.refreshLocations()
-        while (true) {
-            delay(MAP_REFRESH_INTERVAL_MS)
-            // 最後の操作から一定時間経過していれば更新せず停止する
-            if (System.currentTimeMillis() - viewModel.lastInteractionAt.value >= MAP_IDLE_TIMEOUT_MS) {
-                autoRefreshPaused = true
-            } else {
-                viewModel.refreshLocations()
+    // 経過時間の表示の基準時刻
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // 地図を表示し、アプリが前面にある間だけ、メンバーの移動段階に応じた間隔で自動更新する
+    LaunchedEffect(lifecycleOwner, autoRefreshEnabled) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // 表示した時点から無操作の時間を数え直す
+            autoRefreshPaused = false
+            viewModel.onUserInteraction()
+            // 自動更新がオフでも、表示したときに 1 回は読み込む
+            viewModel.refreshLocations().join()
+            while (autoRefreshEnabled) {
+                delay(viewModel.nextMapRefreshMillis())
+                // 最後の操作から一定時間経過していれば更新せず停止する
+                if (System.currentTimeMillis() - viewModel.lastInteractionAt.value >= MAP_IDLE_TIMEOUT_MS) {
+                    autoRefreshPaused = true
+                } else {
+                    viewModel.refreshLocations().join()
+                }
+            }
+        }
+    }
+
+    // 取得の合間も経過時間の表示を進める
+    LaunchedEffect(lifecycleOwner, locations) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(ELAPSED_TICK_MS)
             }
         }
     }
@@ -104,7 +131,6 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
     }
 
     // ライフサイクルに合わせて地図を再開・停止する
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -161,9 +187,21 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
                 .fillMaxWidth()
                 .padding(12.dp)
         ) {
-            if (loadError != null || locations.isNotEmpty() || !isLoading || autoRefreshPaused) {
+            if (!isTv || loadError != null || locations.isNotEmpty() || !isLoading || autoRefreshPaused) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp)) {
+                        if (!isTv) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = "地図の自動更新", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                Switch(
+                                    checked = autoRefreshSetting,
+                                    onCheckedChange = { viewModel.setMapAutoRefreshEnabled(it) }
+                                )
+                            }
+                        }
                         loadError?.let {
                             Text(
                                 text = it,
@@ -182,7 +220,6 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
                             )
                         }
                         if (locations.isNotEmpty()) {
-                            val now = System.currentTimeMillis()
                             locations.take(5).forEach { loc ->
                                 val label = staleLabel(now, loc.timestamp, loc.tier)
                                 // 更新が止まっている人の速度は古いので表示しない

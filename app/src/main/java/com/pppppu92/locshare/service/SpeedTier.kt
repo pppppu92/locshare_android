@@ -38,7 +38,35 @@ data class TierState(
     val smoothedMps: Double? = null,
     val lowerStreak: Int = 0,
     val lastFix: FixSample? = null,
+    // 段階の間隔より早く届いた測位から加速を判定するときの起点。null なら lastFix を使う
+    val earlyFix: FixSample? = null,
 )
+
+// 早く届いた測位で加速を判定する最短の時間 (秒) と、誤差を除いた最小の移動距離 (メートル)
+const val EARLY_RAISE_MIN_SECONDS = 60.0
+const val EARLY_RAISE_MIN_METERS = 100.0
+
+// 段階の間隔より早く届いた測位から、段階を上げるべきかだけを判定する (下げる判定はしない)
+// 瞬間の速度は誤差で上がりやすいため使わず、60 秒以上の平均の速さで判定する
+fun earlyRaise(state: TierState, fix: FixSample): TierState {
+    if (fix.accuracyMeters <= 0f || fix.accuracyMeters > 100f) return state
+    val base = state.earlyFix ?: state.lastFix ?: return state
+    val dt = (fix.elapsedRealtimeNanos - base.elapsedRealtimeNanos) / 1e9
+    if (dt < EARLY_RAISE_MIN_SECONDS) return state
+    val effective = effectiveMeters(base, fix)
+    val target = SpeedTier.forSpeed(effective / dt)
+    if (effective >= EARLY_RAISE_MIN_METERS && target > state.tier) {
+        return TierState(tier = target, smoothedMps = effective / dt, lastFix = fix)
+    }
+    // 止まっていた時間で平均が薄まらないよう、起点だけを進める
+    return state.copy(earlyFix = fix)
+}
+
+// 測位誤差の分を差し引いた移動距離 (メートル)。ジッターによる誤検出を防ぐ
+private fun effectiveMeters(a: FixSample, b: FixSample): Double {
+    val dist = haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+    return max(0.0, dist - 0.5 * (a.accuracyMeters + b.accuracyMeters))
+}
 
 // 新しい測位結果から次の段階状態を求める (上げるのは即時、下げるのは 3 回連続で判定されたとき)
 fun nextTierState(state: TierState, fix: FixSample): TierState {
@@ -52,10 +80,7 @@ fun nextTierState(state: TierState, fix: FixSample): TierState {
         val dt = (fix.elapsedRealtimeNanos - last.elapsedRealtimeNanos) / 1e9
         // 間隔が短すぎる (または順序が逆の) 測位は無視する
         if (dt < 10.0) return state
-        val dist = haversineMeters(last.latitude, last.longitude, fix.latitude, fix.longitude)
-        // 測位誤差の分だけ移動距離を差し引き、ジッターによる誤検出を防ぐ
-        val effective = max(0.0, dist - 0.5 * (last.accuracyMeters + fix.accuracyMeters))
-        effective / dt
+        effectiveMeters(last, fix) / dt
     }
 
     val smoothed = state.smoothedMps?.let { 0.6 * raw + 0.4 * it } ?: raw
@@ -81,7 +106,7 @@ fun nextTierState(state: TierState, fix: FixSample): TierState {
 }
 
 // 2 点間の距離 (メートル)
-private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
     val dLat = Math.toRadians(lat2 - lat1)
     val dLon = Math.toRadians(lon2 - lon1)
     val a = sin(dLat / 2) * sin(dLat / 2) +

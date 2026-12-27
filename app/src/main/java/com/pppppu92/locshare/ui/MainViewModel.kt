@@ -9,6 +9,7 @@ import com.pppppu92.locshare.network.SharedLocation
 import com.pppppu92.locshare.network.SheetsUploader
 import com.pppppu92.locshare.service.LocationForegroundService
 import com.pppppu92.locshare.service.UploadStatus
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _mapCenter = MutableStateFlow(settingsRepository.getMapCenter())
     val mapCenter: StateFlow<String> = _mapCenter.asStateFlow()
 
+    private val _mapAutoRefreshEnabled = MutableStateFlow(settingsRepository.isMapAutoRefreshEnabled())
+    val mapAutoRefreshEnabled: StateFlow<Boolean> = _mapAutoRefreshEnabled.asStateFlow()
+
     /**
      * リモコン・画面操作の最終時刻。TV の自動更新の一時停止に使う
      */
@@ -60,6 +64,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
+
+    // 位置の取得中のジョブと、連続で取得に失敗した回数
+    private var loadJob: Job? = null
+    private var loadFailures = 0
 
     /**
      * 監視サービス (フォアグラウンドサービス) の開始 / 停止を切り替える
@@ -124,24 +132,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * 地図の自動更新のオン/オフを保存する
+     */
+    fun setMapAutoRefreshEnabled(enabled: Boolean) {
+        settingsRepository.setMapAutoRefreshEnabled(enabled)
+        _mapAutoRefreshEnabled.value = enabled
+    }
+
+    /**
+     * 次に地図を自動更新するまでの時間（ミリ秒）
+     */
+    fun nextMapRefreshMillis(): Long =
+        mapRefreshMillis(_locations.value, settingsRepository.getDeviceId(), System.currentTimeMillis(), loadFailures)
+
+    /**
      * 全員の最新位置を取得して [locations] を更新する
      * 取得中の再実行は無視し、失敗時は直前の結果を保持する
+     *
+     * @return 取得のジョブ（取得中なら実行中のジョブ）
      */
-    fun refreshLocations() {
-        if (_isLoading.value) return
+    fun refreshLocations(): Job {
+        loadJob?.takeIf { it.isActive }?.let { return it }
         _isLoading.value = true
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 val result = sheetsUploader.fetchLocations()
                 if (result == null) {
+                    loadFailures += 1
                     _loadError.value = "位置情報を取得できませんでした（設定の URL を確認してください）"
                 } else {
+                    loadFailures = 0
                     _locations.value = result
                     _loadError.value = null
                 }
             } finally {
                 _isLoading.value = false
             }
-        }
+        }.also { loadJob = it }
     }
 }

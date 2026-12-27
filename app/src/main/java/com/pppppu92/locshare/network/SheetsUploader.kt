@@ -38,6 +38,10 @@ class SheetsUploader(
     private val client: OkHttpClient = sharedClient
 ) {
 
+    /** 送信に必要な URL と表示名が設定されているか */
+    val isConfigured: Boolean
+        get() = webAppUrl().isNotBlank() && userName().isNotBlank()
+
     /**
      * 位置情報ログのうち最新の1件を、この端末の行として上書き送信する
      *

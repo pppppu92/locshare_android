@@ -35,6 +35,10 @@ const val RETRY_MAX_MS = 600_000L
 fun retryDelayMillis(failures: Int): Long =
     minOf(RETRY_MAX_MS, RETRY_BASE_MS shl (failures - 1).coerceIn(0, 20))
 
+// 測位の届く時刻の揺れの許容幅 (ミリ秒)
+// 測位間隔と送信間隔が同じ段階で、わずかに早く届いた測位の送信が次の測位まで遅れるのを防ぐ
+const val UPLOAD_JITTER_MS = 2_000L
+
 // 今アップロードすべきか判定する
 // 時計が過去に戻った場合 (now が基準時刻より前) は即時にアップロードする
 fun shouldUpload(status: UploadStatus, now: Long, tier: SpeedTier, force: Boolean): Boolean {
@@ -42,7 +46,7 @@ fun shouldUpload(status: UploadStatus, now: Long, tier: SpeedTier, force: Boolea
     return if (status.consecutiveFailures == 0) {
         // 一度も成功していなければ即時にアップロードする
         status.lastSuccessAt == 0L ||
-            now < status.lastSuccessAt || now - status.lastSuccessAt >= tier.maxDelayMillis
+            now < status.lastSuccessAt || now - status.lastSuccessAt >= tier.maxDelayMillis - UPLOAD_JITTER_MS
     } else {
         now < status.lastAttemptAt ||
             now - status.lastAttemptAt >= retryDelayMillis(status.consecutiveFailures)
