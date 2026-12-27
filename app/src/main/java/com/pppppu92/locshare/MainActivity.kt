@@ -4,7 +4,9 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -36,6 +38,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // targetSdk 35 では edge-to-edge が強制されるため、全 API レベルで挙動を揃える
+        enableEdgeToEdge()
 
         // Google TV / Android TV では閲覧専用とし、地図を開いたまま使う
         val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
@@ -100,7 +104,10 @@ class MainActivity : ComponentActivity() {
                     NavHost(
                         navController = navController,
                         startDestination = if (isTv) "map" else "main",
-                        modifier = Modifier.padding(innerPadding)
+                        // 内側の Scaffold（メイン・設定画面）がシステムバーの余白を二重に取らないようにする
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
                     ) {
                         composable("main") {
                             MainScreen(viewModel = viewModel)

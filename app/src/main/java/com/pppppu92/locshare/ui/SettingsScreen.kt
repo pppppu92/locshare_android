@@ -50,6 +50,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                // edge-to-edge ではキーボードの分だけ画面が縮まないため、入力欄が隠れないよう余白を取る
+                .imePadding()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)

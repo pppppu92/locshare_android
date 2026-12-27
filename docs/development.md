@@ -1,6 +1,6 @@
 # Development
 
-Single-module Android app (`:app`, package `com.pppppu92.locshare`). Kotlin + Jetpack Compose (Material3), Room, Play Services Location, OkHttp, osmdroid (OpenStreetMap map, no API key). minSdk 29, targetSdk 34, compileSdk 35, JVM 17.
+Single-module Android app (`:app`, package `com.pppppu92.locshare`). Kotlin + Jetpack Compose (Material3), Room, Play Services Location, OkHttp, osmdroid (OpenStreetMap map, no API key). minSdk 29, targetSdk 35, compileSdk 35, JVM 17.
 
 ## Commands
 
