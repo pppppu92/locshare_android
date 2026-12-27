@@ -24,12 +24,16 @@ function json_(obj) {
 // Overwrite the sender's row (matched by device id) with its latest location; append if new.
 function doPost(e) {
   const r = JSON.parse(e.postData.contents);
+  if (!r.id || ![r.timestamp, r.latitude, r.longitude].every(Number.isFinite)) {
+    return json_({ ok: false });
+  }
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const sheet = getSheet_();
     const row = [
-      r.id, r.name, new Date(r.timestamp), r.latitude, r.longitude, r.accuracy,
+      // The leading ' stores the value as text, so that it is never evaluated as a formula
+      "'" + r.id, "'" + r.name, new Date(r.timestamp), r.latitude, r.longitude, r.accuracy,
       'https://www.google.com/maps/search/?api=1&query=' + r.latitude + ',' + r.longitude,
       r.tier || '',
       r.speed == null ? '' : r.speed,
@@ -38,6 +42,8 @@ function doPost(e) {
     const idx = ids.indexOf(String(r.id));
     const rowNum = idx >= 1 ? idx + 1 : sheet.getLastRow() + 1;
     sheet.getRange(rowNum, 1, 1, row.length).setValues([row]);
+    // Write before releasing the lock, or the next request may pick the same new row
+    SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
   }
