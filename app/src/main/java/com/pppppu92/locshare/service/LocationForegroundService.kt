@@ -72,7 +72,7 @@ class LocationForegroundService : Service() {
     // 次の測位で必ずアップロードするか (recordMutex 内でのみ更新。startMonitoring でのセットを除く)
     private var forceUpload = false
     // 移動速度の段階 (recordMutex 内でのみ更新。stopMonitoring でのリセットを除く)
-    private var tierState = TierState()
+    @Volatile private var tierState = TierState()
     @Volatile private var activeTier = SpeedTier.WALKING
     // 静止を判定する基準点と、最後に段階の判定に使った測位の時刻
     // (recordMutex 内でのみ更新。startMonitoring でのリセットを除く)
@@ -168,42 +168,45 @@ class LocationForegroundService : Service() {
     private suspend fun uploadAndCheckMembers() {
         if (!uploadMutex.tryLock()) return
         try {
-            val now = System.currentTimeMillis()
-            uploadPending()?.let {
-                _uploadStatus.value = _uploadStatus.value.next(it, now)
-                scheduleRetry()
-            }
-            updateNotification()
-            // 送信の成否にかかわらず、同じタイミングで他のメンバーの移動開始を確認する (全件取得は間引く)
-            if (shouldCheckMembers(lastMemberCheckAt, now)) {
-                lastMemberCheckAt = now
-                try {
-                    checkMemberMoves()
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error checking member moves", e)
-                }
-            }
+            uploadAndCheckMembersLocked()
         } finally {
             uploadMutex.unlock()
+        }
+    }
+
+    // uploadMutex 内で呼ぶ
+    private suspend fun uploadAndCheckMembersLocked() {
+        val now = System.currentTimeMillis()
+        uploadPending()?.let {
+            _uploadStatus.value = _uploadStatus.value.next(it, now)
+            scheduleRetry()
+        }
+        updateNotification()
+        // 送信の成否にかかわらず、同じタイミングで他のメンバーの移動開始を確認する (全件取得は間引く)
+        if (shouldCheckMembers(lastMemberCheckAt, now)) {
+            lastMemberCheckAt = now
+            try {
+                checkMemberMoves()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error checking member moves", e)
+            }
         }
     }
 
     // 失敗していれば、次の測位を待たずに、待ち時間の後で最新の測位を再送する (uploadMutex 内で呼ぶ)
     private fun scheduleRetry() {
         retryJob?.cancel()
-        val failures = _uploadStatus.value.consecutiveFailures
-        if (!_isRunning.value || failures == 0 || !sheetsUploader.isConfigured) return
+        val failed = _uploadStatus.value
+        if (!_isRunning.value || failed.consecutiveFailures == 0 || !sheetsUploader.isConfigured) return
         retryJob = serviceScope.launch {
-            delay(retryDelayMillis(failures))
+            delay(retryDelayMillis(failed.consecutiveFailures))
             // 送信後の再予約がこのタイマーを取り消しても送信処理が中断しないよう、別のジョブで送信する
             serviceScope.launch {
                 try {
-                    val status = _uploadStatus.value
-                    // 待つ間に別の契機で送信されていれば何もしない
-                    if (_isRunning.value && status.consecutiveFailures > 0 &&
-                        shouldUpload(status, System.currentTimeMillis(), activeTier, force = false)
-                    ) {
-                        uploadAndCheckMembers()
+                    // メンバーの確認などでロックが使われていても、再試行が途切れないよう空くまで待つ
+                    uploadMutex.withLock {
+                        // 待つ間に別の契機で送信されていれば (状態が変わっていれば) 何もしない
+                        if (_isRunning.value && _uploadStatus.value == failed) uploadAndCheckMembersLocked()
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error retrying upload", e)
@@ -335,10 +338,11 @@ class LocationForegroundService : Service() {
     private suspend fun uploadPending(): Boolean? {
         val logs = locationLogDao.getAll()
         if (logs.isEmpty()) return null
-        val tier = activeTier
+        // 送信中に測位で更新されても段階と速度の組がずれないよう、一度に読み取る
+        val state = tierState
         // 静止を伝える送信では速度を 0 にする
-        val speed = if (tier == SpeedTier.STATIONARY) 0.0 else tierState.smoothedMps
-        val success = sheetsUploader.upload(logs, tier.name, speed)
+        val speed = if (state.tier == SpeedTier.STATIONARY) 0.0 else state.smoothedMps
+        val success = sheetsUploader.upload(logs, state.tier.name, speed)
         if (success) {
             locationLogDao.deleteByIds(logs.map { it.id })
         }
