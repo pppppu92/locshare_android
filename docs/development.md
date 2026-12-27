@@ -20,4 +20,5 @@ Enable developer options and network debugging on the TV, then `adb connect <tv-
 ## Debugging
 
 - Upload and map fetch results: `adb logcat -s SheetsUploader`
+- Failures are logged with `result=BUSY|QUOTA|ERROR` and the GAS error text (HTML pages only; JSON bodies are never logged because they may contain locations). If an execution-limit error shows up as `ERROR`, add its wording to the patterns in `network/GasResult.kt`.
 - No build-time secrets are needed; the GAS URL is entered in the app (see [sheets-setup.md](sheets-setup.md)).

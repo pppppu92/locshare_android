@@ -1,5 +1,6 @@
 package com.pppppu92.locshare.ui
 
+import com.pppppu92.locshare.network.GasResult
 import com.pppppu92.locshare.network.SharedLocation
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -25,5 +26,6 @@ class MapRefreshTest {
     fun backsOffOnFailures() {
         assertEquals(60_000L, wait(member("a", "VEHICLE", 0L), failures = 1))
         assertEquals(600_000L, wait(failures = 10))
+        assertEquals(600_000L, mapRefreshMillis(emptyList(), "me", now, 1, GasResult.QUOTA))
     }
 }

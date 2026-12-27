@@ -24,6 +24,7 @@ import com.pppppu92.locshare.data.AppDatabase
 import com.pppppu92.locshare.data.LocationLog
 import com.pppppu92.locshare.data.LocationLogDao
 import com.pppppu92.locshare.data.SettingsRepository
+import com.pppppu92.locshare.network.GasResult
 import com.pppppu92.locshare.network.SharedLocation
 import com.pppppu92.locshare.network.SheetsUploader
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -199,7 +200,7 @@ class LocationForegroundService : Service() {
         val failed = _uploadStatus.value
         if (!_isRunning.value || failed.consecutiveFailures == 0 || !sheetsUploader.isConfigured) return
         retryJob = serviceScope.launch {
-            delay(retryDelayMillis(failed.consecutiveFailures))
+            delay(retryDelayMillis(failed.consecutiveFailures, failed.lastResult))
             // 送信後の再予約がこのタイマーを取り消しても送信処理が中断しないよう、別のジョブで送信する
             serviceScope.launch {
                 try {
@@ -275,7 +276,7 @@ class LocationForegroundService : Service() {
         lastMemberCheckAt = 0L
         // 再開直後は失敗の待ちを解除し、次の測位で必ずアップロードする
         forceUpload = true
-        _uploadStatus.value = _uploadStatus.value.copy(consecutiveFailures = 0)
+        _uploadStatus.value = _uploadStatus.value.copy(consecutiveFailures = 0, lastResult = GasResult.OK)
         _isRunning.value = true
         prefs.edit().putBoolean(KEY_MONITORING, true).apply()
 
@@ -334,19 +335,19 @@ class LocationForegroundService : Service() {
         }
     }
 
-    // 未送信がなければ null、送信を試みた場合は送信の成否を返す
-    private suspend fun uploadPending(): Boolean? {
+    // 未送信がなければ null、送信を試みた場合は送信の結果を返す
+    private suspend fun uploadPending(): GasResult? {
         val logs = locationLogDao.getAll()
         if (logs.isEmpty()) return null
         // 送信中に測位で更新されても段階と速度の組がずれないよう、一度に読み取る
         val state = tierState
         // 静止を伝える送信では速度を 0 にする
         val speed = if (state.tier == SpeedTier.STATIONARY) 0.0 else state.smoothedMps
-        val success = sheetsUploader.upload(logs, state.tier.name, speed)
-        if (success) {
+        val result = sheetsUploader.upload(logs, state.tier.name, speed)
+        if (result == GasResult.OK) {
             locationLogDao.deleteByIds(logs.map { it.id })
         }
-        return success
+        return result
     }
 
     // 通知がオンのときだけ全員の位置を取得し、静止から移動に変わったメンバーを通知する
@@ -356,7 +357,7 @@ class LocationForegroundService : Service() {
             knownTiers = null
             return
         }
-        val list = sheetsUploader.fetchLocations() ?: return
+        val list = sheetsUploader.fetchLocations().locations ?: return
         val previous = knownTiers
         knownTiers = list.associate { it.id to it.tier }
         if (previous != null) {
@@ -505,7 +506,11 @@ class LocationForegroundService : Service() {
             "位置情報を取得できません（端末の位置情報設定を確認してください）"
         } else {
             when (uploadHealth(status)) {
-                UploadHealth.FAILING -> "位置情報を記録中・送信失敗（${status.consecutiveFailures}回連続）"
+                UploadHealth.FAILING -> when (status.lastResult) {
+                    GasResult.QUOTA -> "位置情報を記録中・送信待ち（GAS の1日の実行上限）"
+                    GasResult.BUSY -> "位置情報を記録中・送信待ち（GAS が混雑しています）"
+                    else -> "位置情報を記録中・送信失敗（${status.consecutiveFailures}回連続）"
+                }
                 UploadHealth.OK -> "位置情報を記録中・最終送信 " +
                     SimpleDateFormat("HH:mm", Locale.JAPAN)
                         .apply { this.timeZone = timeZone }

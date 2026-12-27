@@ -1,5 +1,6 @@
 package com.pppppu92.locshare.service
 
+import com.pppppu92.locshare.network.GasResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,7 +28,7 @@ class MonitoringNotificationTextTest {
     fun okShowsLastSuccessTimeInJst() {
         val text = LocationForegroundService.monitoringNotificationText(
             true,
-            UploadStatus().next(true, 1_700_000_000_000L),
+            UploadStatus().next(GasResult.OK, 1_700_000_000_000L),
             tokyo
         )
         assertTrue(text.contains("07:13"))
@@ -37,5 +38,13 @@ class MonitoringNotificationTextTest {
     fun failingShowsFailureCount() {
         val text = LocationForegroundService.monitoringNotificationText(true, UploadStatus(0, 10, 3), tokyo)
         assertTrue(text.contains("送信失敗"))
+    }
+
+    @Test(timeout = 5000)
+    fun limitFailuresShowTheirCause() {
+        fun text(result: GasResult) =
+            LocationForegroundService.monitoringNotificationText(true, UploadStatus().next(result, 10L), tokyo)
+        assertTrue(text(GasResult.QUOTA).contains("実行上限"))
+        assertTrue(text(GasResult.BUSY).contains("混雑"))
     }
 }

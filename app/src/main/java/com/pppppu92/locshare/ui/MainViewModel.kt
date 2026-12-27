@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pppppu92.locshare.data.SettingsRepository
+import com.pppppu92.locshare.network.GasResult
 import com.pppppu92.locshare.network.SharedLocation
 import com.pppppu92.locshare.network.SheetsUploader
 import com.pppppu92.locshare.service.LocationForegroundService
@@ -65,9 +66,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
-    // 位置の取得中のジョブと、連続で取得に失敗した回数
+    // 位置の取得中のジョブと、連続で取得に失敗した回数、最後の結果
     private var loadJob: Job? = null
     private var loadFailures = 0
+    private var lastLoadResult = GasResult.OK
 
     /**
      * 監視サービス (フォアグラウンドサービス) の開始 / 停止を切り替える
@@ -143,7 +145,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * 次に地図を自動更新するまでの時間（ミリ秒）
      */
     fun nextMapRefreshMillis(): Long =
-        mapRefreshMillis(_locations.value, settingsRepository.getDeviceId(), System.currentTimeMillis(), loadFailures)
+        mapRefreshMillis(
+            _locations.value, settingsRepository.getDeviceId(), System.currentTimeMillis(), loadFailures, lastLoadResult
+        )
 
     /**
      * 全員の最新位置を取得して [locations] を更新する
@@ -156,10 +160,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isLoading.value = true
         return viewModelScope.launch {
             try {
-                val result = sheetsUploader.fetchLocations()
+                val fetched = sheetsUploader.fetchLocations()
+                lastLoadResult = fetched.result
+                val result = fetched.locations
                 if (result == null) {
                     loadFailures += 1
-                    _loadError.value = "位置情報を取得できませんでした（設定の URL を確認してください）"
+                    _loadError.value = when (fetched.result) {
+                        GasResult.QUOTA -> "GAS の1日の実行上限に達したため、位置情報を取得できません（回復まで最長で約24時間かかります）"
+                        GasResult.BUSY -> "GAS が混雑しているため、位置情報を取得できませんでした（しばらく待ってから更新してください）"
+                        else -> "位置情報を取得できませんでした（設定の URL を確認してください）"
+                    }
                 } else {
                     loadFailures = 0
                     _locations.value = result

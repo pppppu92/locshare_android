@@ -27,6 +27,9 @@ data class SharedLocation(
     val speedMps: Double? = null
 )
 
+/** 全員の位置の取得結果。locations は result が OK のときだけ null でない */
+data class FetchResult(val result: GasResult, val locations: List<SharedLocation>? = null)
+
 /**
  * Google Apps Script (Web App) へ位置情報を送信・取得するクラス
  */
@@ -45,20 +48,21 @@ class SheetsUploader(
     /**
      * 位置情報ログのうち最新の1件を、この端末の行として上書き送信する
      *
-     * @return 送信成功(HTTP 2xx)または送信対象が空の場合は true。URL未設定・表示名未設定・HTTP/通信エラー時は false
+     * @return 送信成功(HTTP 2xx)または送信対象が空の場合は OK。URL未設定・表示名未設定・HTTP/通信エラー時は ERROR、
+     *         GAS の実行数の超過は BUSY / QUOTA
      *         (呼び出し側はログを保持し、後で再送する)
      */
-    suspend fun upload(logs: List<LocationLog>, tier: String, speedMps: Double? = null): Boolean = withContext(Dispatchers.IO) {
-        if (logs.isEmpty()) return@withContext true
+    suspend fun upload(logs: List<LocationLog>, tier: String, speedMps: Double? = null): GasResult = withContext(Dispatchers.IO) {
+        if (logs.isEmpty()) return@withContext GasResult.OK
         val url = webAppUrl()
         if (url.isBlank()) {
             Log.w(TAG, "Sheets Web App URL is not configured. Please enter it on the settings screen.")
-            return@withContext false
+            return@withContext GasResult.ERROR
         }
         val name = userName()
         if (name.isBlank()) {
             Log.w(TAG, "Display name is not configured. Please enter it on the settings screen.")
-            return@withContext false
+            return@withContext GasResult.ERROR
         }
 
         try {
@@ -69,52 +73,61 @@ class SheetsUploader(
                 .post(requestBody)
                 .build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.e(TAG, "Failed to upload location. HTTP code: ${response.code}")
-                    return@use false
-                }
+                val body = response.body?.string()
                 // GAS はスクリプトエラー時も HTTP 200 で HTML を返すため、本文の ok フラグで成否を判定する
-                if (!isUploadAccepted(response.body?.string())) {
-                    Log.e(TAG, "Upload rejected by GAS")
-                    return@use false
+                if (!response.isSuccessful || !isUploadAccepted(body)) {
+                    return@use logFailure("upload location", response.code, body)
                 }
                 Log.i(TAG, "Successfully uploaded latest location")
-                true
+                GasResult.OK
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error when uploading location", e)
-            false
+            GasResult.ERROR
         }
     }
 
     /**
      * 全ユーザーの最新位置を取得する
      *
-     * @return 取得できた一覧。URL未設定の場合は null。通信・HTTP・解析のエラー時も null
+     * @return 取得できた一覧と結果。URL未設定・通信・HTTP・解析のエラー時は ERROR、GAS の実行数の超過は BUSY / QUOTA
      */
-    suspend fun fetchLocations(): List<SharedLocation>? = withContext(Dispatchers.IO) {
+    suspend fun fetchLocations(): FetchResult = withContext(Dispatchers.IO) {
         val url = webAppUrl()
-        if (url.isBlank()) return@withContext null
+        if (url.isBlank()) return@withContext FetchResult(GasResult.ERROR)
 
         try {
             // OkHttp は GAS のリダイレクトをデフォルトで追従する
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.e(TAG, "Failed to fetch locations. HTTP code: ${response.code}")
-                    return@withContext null
-                }
                 val body = response.body?.string()
-                if (body == null) {
-                    Log.e(TAG, "Failed to fetch locations. Empty response body")
-                    return@withContext null
+                // GAS のエラーページ (HTTP 200 の HTML) は JSON として解析できない
+                val locations = if (response.isSuccessful && body != null) {
+                    try {
+                        parseLocations(body)
+                    } catch (e: JSONException) {
+                        null
+                    }
+                } else {
+                    null
                 }
-                parseLocations(body)
+                if (locations == null) {
+                    FetchResult(logFailure("fetch locations", response.code, body))
+                } else {
+                    FetchResult(GasResult.OK, locations)
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error when fetching locations", e)
-            null
+            FetchResult(GasResult.ERROR)
         }
+    }
+
+    // 失敗の原因を判定し、未知の文言にも後から対応できるよう GAS のエラー文とともに記録する
+    private fun logFailure(action: String, httpCode: Int, body: String?): GasResult {
+        val result = classifyGasFailure(httpCode, body)
+        Log.e(TAG, "Failed to $action. result=$result, HTTP code: $httpCode, message: ${gasErrorSummary(body)}")
+        return result
     }
 
     companion object {
