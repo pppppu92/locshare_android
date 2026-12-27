@@ -4,16 +4,12 @@
    for details.
 -->
 <data-extraction-rules>
+    <!-- GAS の URL はメンバー全員の位置を読めるため、端末の外へ出さない。
+         端末 ID も、別の端末に引き継ぐと同じ行を上書きし合うため対象外にする -->
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="settings.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="settings.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

@@ -9,8 +9,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * アプリケーションの Room データベース
+ *
+ * version を上げるときは Migration を必ず追加すること (ないと起動時に例外になる)。
+ * スキーマは app/schemas に出力される。
  */
-@Database(entities = [LocationLog::class], version = 3, exportSchema = false)
+@Database(entities = [LocationLog::class], version = 3, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun locationLogDao(): LocationLogDao
@@ -42,7 +45,6 @@ abstract class AppDatabase : RoomDatabase() {
                     "locshare_database"
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance
                 instance

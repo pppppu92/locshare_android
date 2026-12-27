@@ -4,6 +4,11 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Room のスキーマ JSON を app/schemas に出力し Git 管理する
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.pppppu92.locshare"
     compileSdk = 35

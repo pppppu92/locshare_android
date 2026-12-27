@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Core rules
 
 - Never hardcode or commit a Google Apps Script (GAS) web app URL. Users enter it on the in-app Settings screen; it is stored only in SharedPreferences (`SettingsRepository`). Anyone with the URL can read every member's location.
-- Room uses `fallbackToDestructiveMigration`: bumping the DB version without a migration wipes unsent `location_logs`. Always add an explicit migration when changing the schema.
+- Room has no destructive fallback: bumping the DB version without a migration crashes at startup. Always add an explicit migration when changing the schema, and commit the exported schema JSON in `app/schemas/`.
 - Keep location requests battery-friendly (balanced power accuracy, batched uploads). Intervals follow the speed tiers in `service/SpeedTier.kt`; do not raise them or switch to high accuracy without a stated requirement.
 - UI strings and code comments are written in Japanese.
 

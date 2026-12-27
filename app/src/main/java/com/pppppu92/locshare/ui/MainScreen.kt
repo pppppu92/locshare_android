@@ -1,8 +1,11 @@
 package com.pppppu92.locshare.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -23,9 +26,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.pppppu92.locshare.network.GasResult
+import com.pppppu92.locshare.service.LocationForegroundService
 import com.pppppu92.locshare.service.UploadHealth
 import com.pppppu92.locshare.service.uploadHealth
 import kotlinx.coroutines.delay
+
+/**
+ * 権限の案内カードに表示する文言。必要な権限がすべて許可済みなら null
+ * バックグラウンドの位置情報は、フォアグラウンドの位置情報の取得後に別途案内する
+ */
+internal fun permissionWarning(
+    hasFineLocation: Boolean,
+    hasNotification: Boolean,
+    hasBackgroundLocation: Boolean
+): String? = when {
+    !hasFineLocation || !hasNotification ->
+        "位置情報と通知権限を許可してください（位置の記録と記録中の通知表示に使用します）。"
+    !hasBackgroundLocation ->
+        "位置情報を「常に許可」に設定してください（未設定の場合、アプリがシステムに終了された後に記録を自動で再開できません）。"
+    else -> null
+}
 
 /**
  * メイン画面
@@ -36,6 +56,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val context = LocalContext.current
     val isRunning by viewModel.isServiceRunning.collectAsState()
     val uploadStatus by viewModel.uploadStatus.collectAsState()
+    val locationAvailable by viewModel.locationAvailable.collectAsState()
     val gasUrl by viewModel.gasUrl.collectAsState()
     val userName by viewModel.userName.collectAsState()
 
@@ -71,6 +92,44 @@ fun MainScreen(viewModel: MainViewModel) {
         )
     }
 
+    fun isGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    var hasBackgroundLocationPermission by remember {
+        mutableStateOf(isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+    }
+
+    // バックグラウンドの位置情報のリクエストランチャー（Android 10 のみダイアログで要求できる）
+    val backgroundPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasBackgroundLocationPermission = granted
+    }
+
+    // アプリの設定画面から戻ったときに権限状態を取り直す
+    val settingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasFineLocationPermission = isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+        hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            isGranted(Manifest.permission.POST_NOTIFICATIONS)
+        hasBackgroundLocationPermission = isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    }
+
+    // Android 11 以降はダイアログで「常に許可」を選べないため、設定画面へ誘導する
+    fun requestBackgroundLocation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            settingsLauncher.launch(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null)
+                )
+            )
+        } else {
+            backgroundPermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+
     // 権限リクエストランチャー
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -92,6 +151,13 @@ fun MainScreen(viewModel: MainViewModel) {
         permissionLauncher.launch(permissionsToRequest.toTypedArray())
     }
 
+    val needsForegroundPermissions = !hasFineLocationPermission || !hasNotificationPermission
+    val warning = permissionWarning(
+        hasFineLocationPermission,
+        hasNotificationPermission,
+        hasBackgroundLocationPermission
+    )
+
     Scaffold { paddingValues ->
         Box(
             modifier = Modifier
@@ -107,7 +173,7 @@ fun MainScreen(viewModel: MainViewModel) {
             ) {
 
                 // 権限警告カード
-                AnimatedVisibility(visible = !hasFineLocationPermission || !hasNotificationPermission) {
+                AnimatedVisibility(visible = warning != null) {
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer
@@ -132,18 +198,20 @@ fun MainScreen(viewModel: MainViewModel) {
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "位置情報と通知権限を許可してください（位置の記録と記録中の通知表示に使用します）。",
+                                text = warning.orEmpty(),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
-                                onClick = { checkAndRequestPermissions() },
+                                onClick = {
+                                    if (needsForegroundPermissions) checkAndRequestPermissions() else requestBackgroundLocation()
+                                },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.error
                                 )
                             ) {
-                                Text("権限を許可する")
+                                Text(if (needsForegroundPermissions) "権限を許可する" else "「常に許可」に設定する")
                             }
                         }
                     }
@@ -174,7 +242,11 @@ fun MainScreen(viewModel: MainViewModel) {
                     Spacer(modifier = Modifier.height(16.dp))
                     val statusText: String
                     val statusColor: Color
-                    when (uploadHealth(uploadStatus)) {
+                    // 測位できていないときは、送信状況より優先して知らせる
+                    if (!locationAvailable) {
+                        statusText = LocationForegroundService.LOCATION_UNAVAILABLE_TEXT
+                        statusColor = MaterialTheme.colorScheme.error
+                    } else when (uploadHealth(uploadStatus)) {
                         UploadHealth.NEVER -> {
                             statusText = "最終送信：未送信"
                             statusColor = MaterialTheme.colorScheme.primary
