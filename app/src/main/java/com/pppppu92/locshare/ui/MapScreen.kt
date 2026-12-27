@@ -45,6 +45,7 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -125,6 +126,8 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            // OpenStreetMap の利用条件で必要な出典の表示
+            overlays.add(CopyrightOverlay(context))
             controller.setZoom(5.0)
             controller.setCenter(GeoPoint(35.68, 139.76))
         }
