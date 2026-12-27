@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.pppppu92.locshare.network.GasResult
 import com.pppppu92.locshare.service.UploadHealth
 import com.pppppu92.locshare.service.uploadHealth
 import kotlinx.coroutines.delay
@@ -183,7 +184,11 @@ fun MainScreen(viewModel: MainViewModel) {
                             statusColor = MaterialTheme.colorScheme.primary
                         }
                         UploadHealth.FAILING -> {
-                            statusText = "送信に失敗しています（${uploadStatus.consecutiveFailures}回連続）\n電波状況と設定を確認してください"
+                            statusText = when (uploadStatus.lastResult) {
+                                GasResult.QUOTA -> "GAS の1日の実行上限に達したため送信できません\n10分ごとに再試行します（回復まで最長で約24時間）"
+                                GasResult.BUSY -> "GAS が混雑しているため送信できません（${uploadStatus.consecutiveFailures}回連続）\n間隔をあけて自動で再試行します"
+                                else -> "送信に失敗しています（${uploadStatus.consecutiveFailures}回連続）\n電波状況と設定を確認してください"
+                            }
                             statusColor = MaterialTheme.colorScheme.error
                         }
                     }
