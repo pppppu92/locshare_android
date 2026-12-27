@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
@@ -220,16 +223,23 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
                             )
                         }
                         if (locations.isNotEmpty()) {
-                            locations.take(5).forEach { loc ->
-                                val label = staleLabel(now, loc.timestamp, loc.tier)
-                                // 更新が止まっている人の速度は古いので表示しない
-                                val speed = if (label == null) formatSpeed(loc.speedMps) else null
-                                Text(
-                                    text = "${loc.name} ・ ${formatElapsed(now, loc.timestamp)}" +
-                                        (label?.text ?: "") + (speed?.let { " ・ $it" } ?: ""),
-                                    color = if (label?.warning == true) MaterialTheme.colorScheme.error else Color.Unspecified,
-                                    fontSize = 12.sp
-                                )
+                            // 人数が多くても地図を覆わないよう、高さを抑えてスクロールさせる
+                            // (続きがあると分かるよう、行の途中で切れる高さにする。TV は操作しないため全員を表示する)
+                            Column(
+                                modifier = if (isTv) Modifier
+                                else Modifier.heightIn(max = 132.dp).verticalScroll(rememberScrollState())
+                            ) {
+                                locations.forEach { loc ->
+                                    val label = staleLabel(now, loc.timestamp, loc.tier)
+                                    // 更新が止まっている人の速度は古いので表示しない
+                                    val speed = if (label == null) formatSpeed(loc.speedMps) else null
+                                    Text(
+                                        text = "${loc.name} ・ ${formatElapsed(now, loc.timestamp)}" +
+                                            (label?.text ?: "") + (speed?.let { " ・ $it" } ?: ""),
+                                        color = if (label?.warning == true) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         } else if (!isLoading) {
                             Text(text = "まだ誰の位置情報もありません", fontSize = 12.sp)
