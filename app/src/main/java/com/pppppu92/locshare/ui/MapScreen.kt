@@ -161,9 +161,7 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                     title = loc.name
                     snippet = "更新: ${timeFormat.format(Date(loc.timestamp))}（精度 約${loc.accuracy.roundToInt()}m）"
-                    // 更新が止まっているメンバーだけ薄く表示する (静止中は通常どおり)
-                    val warning = staleLabel(System.currentTimeMillis(), loc.timestamp, loc.tier)?.warning == true
-                    alpha = if (warning) 0.4f else 1f
+                    relatedObject = loc
                 }
             )
         }
@@ -176,6 +174,15 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
             mapView.controller.setZoom(15.0)
             mapView.controller.setCenter(center)
         }
+    }
+
+    // 更新が止まっているメンバーだけ薄く表示する (静止中は通常どおり)。時間の経過でも変わるため now でも見直す
+    LaunchedEffect(locations, center, now) {
+        mapView.overlays.filterIsInstance<Marker>().forEach {
+            val loc = it.relatedObject as SharedLocation
+            it.alpha = if (staleLabel(now, loc.timestamp, loc.tier)?.warning == true) 0.4f else 1f
+        }
+        mapView.invalidate()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
