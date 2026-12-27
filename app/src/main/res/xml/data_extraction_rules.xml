@@ -1,15 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- allowBackup="false" でも Android 12 以降は端末間の転送が行われることがあるため、ここでも除外する。
+     GAS の URL はメンバー全員の位置を読め、端末 ID は引き継ぐと同じ行を上書きし合い、
+     データベースには未送信の位置が入っている -->
 <data-extraction-rules>
-    <!-- GAS の URL はメンバー全員の位置を読めるため、端末の外へ出さない。
-         端末 ID も、別の端末に引き継ぐと同じ行を上書きし合うため対象外にする -->
-    <cloud-backup>
-        <exclude domain="sharedpref" path="settings.xml" />
-    </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="settings.xml" />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database" path="." />
     </device-transfer>
 </data-extraction-rules>
