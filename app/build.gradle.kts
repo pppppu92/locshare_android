@@ -1,4 +1,3 @@
-import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -8,21 +7,17 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// local.properties から Slack Webhook URL を読み込む
-val localProperties = Properties().apply {
-    val localPropertiesFile = rootProject.file("local.properties")
-    if (localPropertiesFile.exists()) {
-        localPropertiesFile.inputStream().use { load(it) }
-    }
+// Room のスキーマ JSON を app/schemas に出力し Git 管理する
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
-val slackWebhookUrl: String = localProperties.getProperty("SLACK_WEBHOOK_URL") ?: ""
 
 android {
-    namespace = "com.example.location_to_slack"
+    namespace = "com.pppppu92.locshare"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.location_to_slack"
+        applicationId = "com.pppppu92.locshare"
         minSdk = 29
         targetSdk = 35
         versionCode = 1
@@ -32,9 +27,6 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
-
-        // BuildConfig 経由で参照可能にする
-        buildConfigField("String", "SLACK_WEBHOOK_URL", "\"$slackWebhookUrl\"")
     }
 
     buildTypes {
@@ -52,7 +44,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
     }
     packaging {
         resources {
@@ -79,7 +70,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.navigation.compose)
 
-    // Google Play Services (Geofencing)
+    // Google Play Services (Fused Location)
     implementation(libs.play.services.location)
 
     // Room
@@ -87,13 +78,19 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
-    // OkHttp (Slack Webhook POST)
+    // OkHttp (GAS Web App POST)
     implementation(libs.okhttp)
+    implementation(libs.okhttp.logging)
 
     // Coroutines
     implementation(libs.kotlinx.coroutines.android)
 
+    // osmdroid (OpenStreetMap 地図表示、API キー不要)
+    implementation(libs.osmdroid.android)
+
     testImplementation(libs.junit)
+    // JVM 単体テストでは android.jar の org.json がスタブのため実物を追加
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
