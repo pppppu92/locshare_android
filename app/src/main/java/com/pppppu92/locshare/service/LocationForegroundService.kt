@@ -81,8 +81,6 @@ class LocationForegroundService : Service() {
     private var lastProcessedNanos: Long? = null
     // 失敗した送信を再試行するタイマー (uploadMutex 内でのみ更新。stopMonitoring での取り消しを除く)
     @Volatile private var retryJob: Job? = null
-    // 端末の位置情報が取得できているか (通知の表示に使う)
-    @Volatile private var locationAvailable = true
     // 前回取得した各メンバーの速度段階 (uploadMutex 内でのみ更新。startMonitoring でのリセットを除く)
     private var knownTiers: Map<String, String?>? = null
 
@@ -138,13 +136,15 @@ class LocationForegroundService : Service() {
         }
 
         override fun onLocationAvailability(availability: LocationAvailability) {
-            // 端末の位置情報がオフになった・戻ったときだけ通知を更新する
-            val available = availability.isLocationAvailable
-            if (available != locationAvailable) {
-                locationAvailable = available
-                if (_isRunning.value) updateNotification()
-            }
+            setLocationAvailable(availability.isLocationAvailable)
         }
+    }
+
+    // 端末の位置情報がオフになった・戻ったときだけ、画面と通知の表示を更新する
+    private fun setLocationAvailable(available: Boolean) {
+        if (!_isRunning.value || available == _locationAvailable.value) return
+        _locationAvailable.value = available
+        updateNotification()
     }
 
     // 1 件の測位を速度段階と静止の判定に反映する (recordMutex 内で呼ぶ)
@@ -267,7 +267,7 @@ class LocationForegroundService : Service() {
         }
 
         // 前回の監視の状態を持ち越さない
-        locationAvailable = true
+        _locationAvailable.value = true
         tierState = TierState()
         activeTier = SpeedTier.WALKING
         anchor = null
@@ -314,6 +314,11 @@ class LocationForegroundService : Service() {
             .build()
         try {
             fusedLocationClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+                .addOnFailureListener {
+                    // 登録に失敗すると測位が届かないため、「動作中」のままにせず画面と通知で知らせる
+                    Log.e(TAG, "Failed to request location updates", it)
+                    setLocationAvailable(false)
+                }
         } catch (e: SecurityException) {
             Log.e(TAG, "Location permission not granted", e)
             // 権限がなければ更新は届かないため、監視を停止して保存済みの状態もオフにする
@@ -327,7 +332,7 @@ class LocationForegroundService : Service() {
         if (!_isRunning.value) return
         val manager = NotificationManagerCompat.from(this)
         if (!manager.areNotificationsEnabled()) return
-        val notification = createNotification(monitoringNotificationText(locationAvailable, _uploadStatus.value))
+        val notification = createNotification(monitoringNotificationText(_locationAvailable.value, _uploadStatus.value))
         try {
             manager.notify(NOTIFICATION_ID, notification)
         } catch (e: SecurityException) {
@@ -483,6 +488,9 @@ class LocationForegroundService : Service() {
         private const val PREFS_NAME = "location_service"
         private const val KEY_MONITORING = "monitoring"
 
+        /** 測位できていないときに画面と通知に表示する文言 */
+        const val LOCATION_UNAVAILABLE_TEXT = "位置情報を取得できません（端末の位置情報設定を確認してください）"
+
         /** 他のアプリの測位も含めて、測位を受け取る最短の間隔 */
         private const val MIN_UPDATE_INTERVAL_MILLIS = 10_000L
 
@@ -503,7 +511,7 @@ class LocationForegroundService : Service() {
             status: UploadStatus,
             timeZone: TimeZone = TimeZone.getDefault()
         ): String = if (!locationAvailable) {
-            "位置情報を取得できません（端末の位置情報設定を確認してください）"
+            LOCATION_UNAVAILABLE_TEXT
         } else {
             when (uploadHealth(status)) {
                 UploadHealth.FAILING -> when (status.lastResult) {
@@ -521,6 +529,10 @@ class LocationForegroundService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        // 測位できているか (端末の位置情報がオフのときや、位置の更新の登録に失敗したときは false)
+        private val _locationAvailable = MutableStateFlow(true)
+        val locationAvailable: StateFlow<Boolean> = _locationAvailable.asStateFlow()
 
         private val _uploadStatus = MutableStateFlow(UploadStatus())
         val uploadStatus: StateFlow<UploadStatus> = _uploadStatus.asStateFlow()

@@ -77,7 +77,7 @@ Open the app → Settings tab:
 - GAS URL: paste the shared `/exec` URL → Save. It must start with `https://script.google.com/` and end with `/exec`. Saving an empty value clears it.
 - Map center (optional): `latitude,longitude` (e.g. copied from Google Maps; full-width characters are normalized). The Map tab centers on this point and zooms so every member fits. Saving an empty value clears it.
 
-Each install gets a random device id (stored in SharedPreferences) that identifies its row, so renaming keeps the same row. Reinstalling the app creates a new id and a new row; delete the old row by hand.
+Each install gets a random device id (stored in SharedPreferences) that identifies its row, so renaming keeps the same row. The settings are not backed up or transferred to a new device, so enter them again there. Reinstalling the app creates a new id and a new row; delete the old row by hand.
 
 ## Behavior
 

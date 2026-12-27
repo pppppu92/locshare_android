@@ -35,6 +35,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // 位置情報の送信状態（未送信・最終送信時刻・連続失敗回数）
     val uploadStatus: StateFlow<UploadStatus> = LocationForegroundService.uploadStatus
 
+    // 位置情報を取得できているか
+    val locationAvailable: StateFlow<Boolean> = LocationForegroundService.locationAvailable
+
     private val _gasUrl = MutableStateFlow(settingsRepository.getGasUrl())
     val gasUrl: StateFlow<String> = _gasUrl.asStateFlow()
 
