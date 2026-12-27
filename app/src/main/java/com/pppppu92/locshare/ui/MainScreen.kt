@@ -301,7 +301,7 @@ fun MainScreen(viewModel: MainViewModel) {
 
                 Text(
                     text = when {
-                        gasUrl.isBlank() -> "設定画面で GAS の URL を入力してください。入力するまで記録は端末内に保存されます。"
+                        gasUrl.isBlank() -> "設定画面で GAS の URL を入力してください。入力するまで位置は共有されません。"
                         userName.isBlank() -> "設定画面で表示名を入力してください。入力するまで位置は共有されません。"
                         isRunning -> "移動速度に応じて15秒〜2分ごとに現在地をスプレッドシートへ上書き送信します（静止中は最大20分ごと）。"
                         else -> "記録を開始するとバックグラウンドで現在地を記録します。"

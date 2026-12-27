@@ -89,6 +89,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // 記録中に送信先や表示名が変わったら、通常の間隔を待たずに送信させる
+    private fun requestUploadIfRunning() {
+        if (!isServiceRunning.value) return
+        val context = getApplication<Application>()
+        context.startService(
+            Intent(context, LocationForegroundService::class.java).setAction(LocationForegroundService.ACTION_START)
+        )
+    }
+
     /**
      * GAS URL を検証して保存する
      *
@@ -98,6 +107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!SettingsRepository.isValidGasUrl(url)) return false
         settingsRepository.setGasUrl(url)
         _gasUrl.value = settingsRepository.getGasUrl()
+        requestUploadIfRunning()
         return true
     }
 
@@ -126,6 +136,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveUserName(name: String) {
         settingsRepository.setUserName(name)
         _userName.value = settingsRepository.getUserName()
+        requestUploadIfRunning()
     }
 
     /**
