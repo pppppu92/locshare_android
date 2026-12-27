@@ -1,0 +1,98 @@
+# Google Sheets location sharing setup
+
+Every member's app overwrites its own row in one shared spreadsheet with its latest location, through a Google Apps Script (GAS) web app. The app's Map tab reads all rows from the same web app and shows them as markers.
+
+## 1. Create the spreadsheet and script (one person, once)
+
+1. Create a Google Spreadsheet. The header row (`id | name | timestamp | latitude | longitude | accuracy_m | map | tier | speed_mps`) is written automatically on the first upload.
+2. Extensions → Apps Script, replace the code with:
+
+```javascript
+const HEADER = ['id', 'name', 'timestamp', 'latitude', 'longitude', 'accuracy_m', 'map', 'tier', 'speed_mps'];
+
+function getSheet_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  if (sheet.getLastRow() === 0) sheet.appendRow(HEADER);
+  return sheet;
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// Overwrite the sender's row (matched by device id) with its latest location; append if new.
+function doPost(e) {
+  const r = JSON.parse(e.postData.contents);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = getSheet_();
+    const row = [
+      r.id, r.name, new Date(r.timestamp), r.latitude, r.longitude, r.accuracy,
+      'https://www.google.com/maps/search/?api=1&query=' + r.latitude + ',' + r.longitude,
+      r.tier || '',
+      r.speed == null ? '' : r.speed,
+    ];
+    const ids = sheet.getRange(1, 1, sheet.getLastRow(), 1).getValues().map(v => String(v[0]));
+    const idx = ids.indexOf(String(r.id));
+    const rowNum = idx >= 1 ? idx + 1 : sheet.getLastRow() + 1;
+    sheet.getRange(rowNum, 1, 1, row.length).setValues([row]);
+  } finally {
+    lock.releaseLock();
+  }
+  return json_({ ok: true });
+}
+
+// Return every member's latest location for the Map tab.
+function doGet() {
+  const locations = getSheet_().getDataRange().getValues().slice(1)
+    .filter(v => v[0] !== '')
+    .map(v => ({
+      id: String(v[0]),
+      name: String(v[1]),
+      timestamp: new Date(v[2]).getTime(),
+      latitude: Number(v[3]),
+      longitude: Number(v[4]),
+      accuracy: Number(v[5]),
+      tier: String(v[7] || ''),
+      speed: v[8] === '' || v[8] == null ? null : Number(v[8]),
+    }));
+  return json_({ locations });
+}
+```
+
+3. Upgrading an existing sheet: type `tier` into cell H1 and `speed_mps` into cell I1 by hand (the header is only written to an empty sheet), then redeploy as below.
+4. Deploy → New deployment → type "Web app", Execute as: Me, Who has access: Anyone. Copy the `/exec` URL. After editing the script, use Deploy → Manage deployments → Edit → New version so the same URL serves the new code.
+5. Share the `/exec` URL only with the members who should see each other.
+
+Anyone with the URL can read every member's location and overwrite rows. Do not post it publicly or put it in the repository.
+
+## 2. Configure each member's app
+
+Open the app → Settings tab:
+
+- Display name: the label shown on the map. Required; nothing is uploaded until it is set.
+- Notify when another member starts moving (off by default): while this device is recording, at each upload timing it reads all rows and notifies when another member's tier changes from STATIONARY to a moving tier. The first check after turning it on only records the current state. Rows written by the old script (no `tier`) never trigger it.
+- GAS URL: paste the shared `/exec` URL → Save. It must start with `https://script.google.com/` and end with `/exec`. Saving an empty value clears it.
+- Map center (optional): `latitude,longitude` (e.g. copied from Google Maps; full-width characters are normalized). The Map tab centers on this point and zooms so every member fits. Saving an empty value clears it.
+
+Each install gets a random device id (stored in SharedPreferences) that identifies its row, so renaming keeps the same row. Reinstalling the app creates a new id and a new row; delete the old row by hand.
+
+## Behavior
+
+- Recording runs only while monitoring (the foreground service) is on.
+- Fused Location with balanced power accuracy (~100 m). The interval follows the movement speed (`service/SpeedTier.kt`), estimated from the device's speed when reliable, otherwise from the distance between fixes minus their accuracy:
+
+  | Tier (`tier` column) | Speed | Fix interval | OS batching / upload interval |
+  |---|---|---|---|
+  | STATIONARY | < 0.5 m/s | 10 min | 20 min |
+  | WALKING (initial) | < 2.2 m/s | 1 min | 2 min |
+  | CYCLING | < 7 m/s | 30 s | 1 min |
+  | VEHICLE | ≥ 7 m/s | 15 s | 15 s |
+
+  Faster tiers apply immediately; slower tiers after 3 consecutive slower estimates.
+- Only the newest pending fix is sent (overwriting the member's row) at the tier's upload interval and right after a tier change; older pending fixes are discarded after a successful upload. Failed uploads are retried on the next fix.
+- Each upload also sends the smoothed speed estimate (`speed_mps`, m/s; empty until the first estimate). The Map tab shows it as km/h (時速○km) next to each member.
+- A member whose row is older than 30 min is shown as 更新停止中 (dimmed, warning color), or as 静止中 if its tier is STATIONARY; no speed is shown then.
+- The Map tab loads all rows when opened, every 30 s while it stays open (paused after 10 min without interaction), and when the refresh button is tapped (OpenStreetMap tiles via osmdroid, no API key).

@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "location-to-slack"
+rootProject.name = "locshare"
 include(":app")
  
