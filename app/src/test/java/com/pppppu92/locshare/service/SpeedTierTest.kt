@@ -1,9 +1,23 @@
 package com.pppppu92.locshare.service
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeedTierTest {
+
+    @Test
+    fun ignoresInaccurateFixOnlyWhileReliableOneIsRecent() {
+        fun fix(seconds: Long, accuracy: Float) = FixSample(35.0, 139.0, accuracy, seconds * 1_000_000_000L)
+        for (accuracy in listOf(0f, 101f)) {
+            assertTrue(shouldIgnoreFix(0L, SpeedTier.WALKING, fix(119, accuracy)))
+            // 送信間隔 (WALKING は 2 分) を過ぎたら、共有が止まらないよう使う
+            assertFalse(shouldIgnoreFix(0L, SpeedTier.WALKING, fix(120, accuracy)))
+            assertFalse(shouldIgnoreFix(null, SpeedTier.WALKING, fix(1, accuracy)))
+        }
+        assertFalse(shouldIgnoreFix(0L, SpeedTier.WALKING, fix(1, 100f)))
+    }
 
     private val fiveMinNanos = 5L * 60 * 1_000_000_000
 

@@ -79,6 +79,8 @@ class LocationForegroundService : Service() {
     // (recordMutex 内でのみ更新。startMonitoring でのリセットを除く)
     private var anchor: FixSample? = null
     private var lastProcessedNanos: Long? = null
+    // 最後に精度のよい測位が届いた時刻 (同上)
+    private var lastReliableNanos: Long? = null
     // 失敗した送信を再試行するタイマー (uploadMutex 内でのみ更新。stopMonitoring での取り消しを除く)
     @Volatile private var retryJob: Job? = null
     // 前回取得した各メンバーの速度段階 (uploadMutex 内でのみ更新。startMonitoring でのリセットを除く)
@@ -93,7 +95,7 @@ class LocationForegroundService : Service() {
                         if (!_isRunning.value) return@withLock false
                         var lastId: Long? = null
                         result.locations.sortedBy { it.elapsedRealtimeNanos }.forEach {
-                            // 早く届いた測位で加速していなければ保存も送信もしない
+                            // 精度が悪い測位や、早く届いて加速していない測位は、保存も送信もしない
                             if (!updateTier(it.toFixSample())) return@forEach
                             lastId = locationLogDao.insert(
                                 LocationLog(
@@ -148,9 +150,11 @@ class LocationForegroundService : Service() {
     }
 
     // 1 件の測位を速度段階と静止の判定に反映する (recordMutex 内で呼ぶ)
-    // 保存と送信の対象にするなら true、早く届いた測位で段階が変わらなければ false
+    // 保存と送信の対象にするなら true、精度が悪い測位や、早く届いて段階が変わらない測位なら false
     private fun updateTier(fix: FixSample): Boolean {
         val previousTier = tierState.tier
+        if (shouldIgnoreFix(lastReliableNanos, previousTier, fix)) return false
+        if (fix.isReliable) lastReliableNanos = fix.elapsedRealtimeNanos
         // 他のアプリの測位などで段階の間隔より早く届いた測位は、加速したかどうかだけを判定する
         // (通常の測位も時刻が揺れるため、間隔の半分より短いものだけを対象にする)
         val early = lastProcessedNanos?.let {
@@ -272,6 +276,7 @@ class LocationForegroundService : Service() {
         activeTier = SpeedTier.WALKING
         anchor = null
         lastProcessedNanos = null
+        lastReliableNanos = null
         knownTiers = null
         lastMemberCheckAt = 0L
         // 再開直後は失敗の待ちを解除し、次の測位で必ずアップロードする

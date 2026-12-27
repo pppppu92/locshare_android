@@ -33,6 +33,16 @@ data class FixSample(
     val speedMps: Float? = null,
 )
 
+// 速度の判定に使える精度か (0 以下は精度が不明)
+val FixSample.isReliable: Boolean
+    get() = accuracyMeters > 0f && accuracyMeters <= 100f
+
+// 精度のよい測位がその段階の送信間隔内に届いていれば、精度の悪い測位は使わない
+// (それより長く届いていなければ、位置の共有が止まらないよう精度が悪くても使う)
+fun shouldIgnoreFix(lastReliableNanos: Long?, tier: SpeedTier, fix: FixSample): Boolean =
+    !fix.isReliable && lastReliableNanos != null &&
+        (fix.elapsedRealtimeNanos - lastReliableNanos) / 1_000_000 < tier.maxDelayMillis
+
 data class TierState(
     val tier: SpeedTier = SpeedTier.WALKING,
     val smoothedMps: Double? = null,
@@ -49,7 +59,7 @@ const val EARLY_RAISE_MIN_METERS = 100.0
 // 段階の間隔より早く届いた測位から、段階を上げるべきかだけを判定する (下げる判定はしない)
 // 瞬間の速度は誤差で上がりやすいため使わず、60 秒以上の平均の速さで判定する
 fun earlyRaise(state: TierState, fix: FixSample): TierState {
-    if (fix.accuracyMeters <= 0f || fix.accuracyMeters > 100f) return state
+    if (!fix.isReliable) return state
     val base = state.earlyFix ?: state.lastFix ?: return state
     val dt = (fix.elapsedRealtimeNanos - base.elapsedRealtimeNanos) / 1e9
     if (dt < EARLY_RAISE_MIN_SECONDS) return state
@@ -71,7 +81,7 @@ private fun effectiveMeters(a: FixSample, b: FixSample): Double {
 // 新しい測位結果から次の段階状態を求める (上げるのは即時、下げるのは 3 回連続で判定されたとき)
 fun nextTierState(state: TierState, fix: FixSample): TierState {
     // 精度が不正または悪すぎる測位は無視する
-    if (fix.accuracyMeters <= 0f || fix.accuracyMeters > 100f) return state
+    if (!fix.isReliable) return state
 
     val raw: Double = if (fix.speedMps != null) {
         fix.speedMps.toDouble()
