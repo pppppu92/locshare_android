@@ -6,6 +6,9 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
+    <!-- GAS の URL はメンバー全員の位置を読めるため、端末の外へ出さない。
+         端末 ID も、別の端末に引き継ぐと同じ行を上書きし合うため対象外にする -->
+    <exclude domain="sharedpref" path="settings.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>
