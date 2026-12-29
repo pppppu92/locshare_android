@@ -64,14 +64,14 @@ class LocationForegroundService : Service() {
     private lateinit var settingsRepository: SettingsRepository
     // 測位の記録と段階判定のロック (通信中は握らない)
     private val recordMutex = Mutex()
-    // 送信と移動確認のロック (送信中に届いた測位では送信を見送る)
+    // 送信と移動確認のロック
     private val uploadMutex = Mutex()
     // 前回メンバーの移動を確認した時刻 (uploadMutex 内でのみ更新)
     private var lastMemberCheckAt = 0L
     // 位置更新の登録・解除と稼働フラグの変更をまとめて行うためのロック
     private val registrationLock = Any()
-    // 次の測位で必ずアップロードするか (recordMutex 内でのみ更新。startMonitoring でのセットを除く)
-    private var forceUpload = false
+    // 送信間隔を待たずにアップロードするか (開始時と段階の変化時に立て、送信の直前に下ろす)
+    @Volatile private var forceUpload = false
     // 移動速度の段階 (recordMutex 内でのみ更新。stopMonitoring でのリセットを除く)
     @Volatile private var tierState = TierState()
     @Volatile private var activeTier = SpeedTier.WALKING
@@ -90,9 +90,9 @@ class LocationForegroundService : Service() {
         override fun onLocationResult(result: LocationResult) {
             serviceScope.launch {
                 try {
-                    val upload = recordMutex.withLock {
+                    recordMutex.withLock {
                         // 停止後に届いた測位は処理しない (位置更新の再登録を防ぐ)
-                        if (!_isRunning.value) return@withLock false
+                        if (!_isRunning.value) return@launch
                         var lastId: Long? = null
                         result.locations.sortedBy { it.elapsedRealtimeNanos }.forEach {
                             // 精度が悪い測位や、早く届いて加速していない測位は、保存も送信もしない
@@ -106,31 +106,21 @@ class LocationForegroundService : Service() {
                                 )
                             )
                         }
-                        if (lastId == null) return@withLock false
+                        if (lastId == null) return@launch
                         // アップロードされるのは最新の測位のみのため、それより古いログは削除する
                         lastId?.let { locationLogDao.deleteOlderThan(it) }
-                        val tierChanged = tierState.tier != activeTier
-                        if (tierChanged) {
+                        if (tierState.tier != activeTier) {
                             Log.i(TAG, "Speed tier changed: $activeTier -> ${tierState.tier}")
                             activeTier = tierState.tier
+                            forceUpload = true
                             // 同じコールバックで再登録するとリクエストが置き換わる
                             // 停止処理と同じロック内で稼働中か確認し、停止後の再登録を防ぐ
                             synchronized(registrationLock) {
                                 if (_isRunning.value) startLocationUpdates()
                             }
                         }
-                        val now = System.currentTimeMillis()
-                        val due = shouldUpload(_uploadStatus.value, now, activeTier, tierChanged || forceUpload)
-                        // 送信中なら今回は見送り、強制送信の要求は次の測位に持ち越す
-                        if (due && !uploadMutex.isLocked) {
-                            forceUpload = false
-                            true
-                        } else {
-                            if (due && tierChanged) forceUpload = true
-                            false
-                        }
                     }
-                    if (upload) uploadAndCheckMembers()
+                    uploadIfDue()
                 } catch (e: Exception) {
                     Log.e(TAG, "Error recording location", e)
                 }
@@ -169,17 +159,15 @@ class LocationForegroundService : Service() {
         return true
     }
 
-    // 最新の測位を送信し、同じタイミングで他のメンバーの移動を確認する。送信中なら何もしない
-    private suspend fun uploadAndCheckMembers() {
-        if (!uploadMutex.tryLock()) return
-        try {
-            uploadAndCheckMembersLocked()
-        } finally {
-            uploadMutex.unlock()
-        }
+    // 送信中なら終わるまで待ち、その時点でまだ送信が必要なら送信する
+    private suspend fun uploadIfDue() = uploadMutex.withLock {
+        if (!_isRunning.value) return@withLock
+        if (!shouldUpload(_uploadStatus.value, System.currentTimeMillis(), activeTier, forceUpload)) return@withLock
+        forceUpload = false
+        uploadAndCheckMembersLocked()
     }
 
-    // uploadMutex 内で呼ぶ
+    // 最新の測位を送信し、同じタイミングで他のメンバーの移動を確認する (uploadMutex 内で呼ぶ)
     private suspend fun uploadAndCheckMembersLocked() {
         val now = System.currentTimeMillis()
         uploadPending()?.let {
