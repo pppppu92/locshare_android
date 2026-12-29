@@ -34,5 +34,6 @@ Enable developer options and Wireless debugging on the TV, pair once with `adb p
 ## Debugging
 
 - Upload and map fetch results: `adb logcat -s SheetsUploader`
+- Movement detection: `adb logcat -s LocationForegroundService`. After 5 min in one place the tier becomes STATIONARY; on leaving, `Significant motion detected; probing location` and then `Speed tier changed: STATIONARY -> ...` appear. If the first line is missing, the sensor did not fire, does not exist on the device, or is waiting out the 5 min cooldown after a false alarm; if only the second is missing, the fixes have not moved over 150 m (or beyond their accuracy) yet.
 - Failures are logged with `result=BUSY|QUOTA|ERROR` and the GAS error text (HTML pages only; JSON bodies are never logged because they may contain locations). If an execution-limit error shows up as `ERROR`, add its wording to the patterns in `network/GasResult.kt`.
 - No build-time secrets are needed; the GAS URL is entered in the app (see [sheets-setup.md](sheets-setup.md)).
