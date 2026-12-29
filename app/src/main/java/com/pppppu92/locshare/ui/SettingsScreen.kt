@@ -2,6 +2,7 @@ package com.pppppu92.locshare.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -78,7 +79,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     nameMessage = "表示名を保存しました"
                 },
                 enabled = nameInput.trim().isNotEmpty() && nameInput.trim() != savedName,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().focusFrame(ButtonDefaults.shape)
             ) {
                 Text("保存")
             }
@@ -120,7 +121,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     }
                 },
                 enabled = isValid && SettingsRepository.normalize(input) != savedUrl,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().focusFrame(ButtonDefaults.shape)
             ) {
                 Text("保存")
             }
@@ -159,7 +160,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     centerMessage = if (centerInput.isEmpty()) "地図の中心を解除しました" else "地図の中心を保存しました"
                 },
                 enabled = isCenterValid && SettingsRepository.normalize(centerInput) != savedCenter,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().focusFrame(ButtonDefaults.shape)
             ) {
                 Text("保存")
             }
@@ -177,7 +178,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 )
                 Switch(
                     checked = moveNotificationEnabled,
-                    onCheckedChange = { viewModel.setMoveNotificationEnabled(it) }
+                    onCheckedChange = { viewModel.setMoveNotificationEnabled(it) },
+                    modifier = Modifier.focusFrame(CircleShape)
                 )
             }
             Text(

@@ -24,6 +24,7 @@ import com.pppppu92.locshare.ui.MainViewModel
 import com.pppppu92.locshare.ui.MainScreen
 import com.pppppu92.locshare.ui.MapScreen
 import com.pppppu92.locshare.ui.SettingsScreen
+import com.pppppu92.locshare.ui.focusFrame
 import com.pppppu92.locshare.ui.theme.LocShareTheme
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
                                     icon = { Icon(Icons.Default.Home, contentDescription = "メイン") },
                                     label = { Text("メイン") },
                                     selected = currentRoute == "main",
+                                    modifier = Modifier.focusFrame(MaterialTheme.shapes.large),
                                     onClick = {
                                         navController.navigate("main") {
                                             popUpTo(navController.graph.findStartDestination().id) {
@@ -74,6 +76,7 @@ class MainActivity : ComponentActivity() {
                                 icon = { Icon(Icons.Default.Place, contentDescription = "地図") },
                                 label = { Text("地図") },
                                 selected = currentRoute == "map",
+                                modifier = Modifier.focusFrame(MaterialTheme.shapes.large),
                                 onClick = {
                                     navController.navigate("map") {
                                         popUpTo(navController.graph.findStartDestination().id) {
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
                                 icon = { Icon(Icons.Default.Settings, contentDescription = "設定") },
                                 label = { Text("設定") },
                                 selected = currentRoute == "settings",
+                                modifier = Modifier.focusFrame(MaterialTheme.shapes.large),
                                 onClick = {
                                     navController.navigate("settings") {
                                         popUpTo(navController.graph.findStartDestination().id) {

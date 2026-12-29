@@ -1,5 +1,8 @@
 package com.pppppu92.locshare.ui
 
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,11 +14,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -31,7 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
@@ -61,6 +70,12 @@ private const val ELAPSED_TICK_MS = 30_000L
 
 /** 操作がこの時間なければ自動更新を止める（ミリ秒） */
 private const val MAP_IDLE_TIMEOUT_MS = 10 * 60_000L
+
+/** TV で十字キーを 1 回押したときのスクロール量（地図の短辺に対する割合の逆数） */
+private const val TV_PAN_DIVISOR = 10
+
+/** 離れて見る TV で地名を読みやすくするための、地図のタイルの拡大率 */
+private const val TV_TILE_SCALE = 2f
 
 /** 全員の最新位置を OpenStreetMap 上にマーカーで表示する画面 */
 @Composable
@@ -131,6 +146,8 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
             setMultiTouchControls(true)
             // OpenStreetMap の利用条件で必要な出典の表示
             overlays.add(CopyrightOverlay(context))
+            // 地名は画像に含まれるため、タイルごと拡大する
+            if (isTv) setTilesScaleFactor(TV_TILE_SCALE)
             controller.setZoom(5.0)
             controller.setCenter(GeoPoint(35.68, 139.76))
         }
@@ -153,11 +170,29 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
     }
 
     // 表示範囲の自動調整は画面を開いて最初に位置が揃ったときだけ行う（再読み込みで利用者の操作を戻さない）。
-    // ただし TV は閲覧専用のため、更新のたびに全員が収まるよう毎回調整する
+    // ただし TV は開いたまま使うため、リモコンで地図を操作している間を除き、更新のたびに全員が収まるよう調整する
     var hasFitted by remember { mutableStateOf(false) }
 
+    // TV のリモコンで地図をスクロール・拡大縮小しているか（戻るで終了し、全員が収まる表示に戻す）
+    var isOperating by remember { mutableStateOf(false) }
+    val operateFocus = remember { FocusRequester() }
+    val tvKeys = remember {
+        TvMapKeys(
+            onPan = { x, y ->
+                val step = minOf(mapView.width, mapView.height) / TV_PAN_DIVISOR
+                mapView.scrollBy(x * step, y * step)
+            },
+            onZoom = { mapView.controller.setZoom(mapView.zoomLevelDouble + it) }
+        )
+    }
+    BackHandler(enabled = isOperating) { isOperating = false }
+    if (isTv) {
+        // 開いてすぐ決定ボタンで地図の操作を始められるようにする
+        LaunchedEffect(Unit) { operateFocus.requestFocus() }
+    }
+
     // 位置情報が更新されたらマーカーを作り直す（重複させない）
-    LaunchedEffect(locations, center) {
+    LaunchedEffect(locations, center, isOperating) {
         mapView.overlays.removeAll { it is Marker }
         val timeFormat = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN)
         locations.forEach { loc ->
@@ -172,10 +207,11 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
             )
         }
         mapView.invalidate()
-        if ((isTv || !hasFitted) && locations.isNotEmpty()) {
+        val shouldFit = if (isTv) !isOperating else !hasFitted
+        if (shouldFit && locations.isNotEmpty()) {
             fitCamera(mapView, locations, center)
             hasFitted = true
-        } else if ((isTv || !hasFitted) && center != null) {
+        } else if (shouldFit && center != null) {
             // 位置がまだ無くても、設定された中心は表示する（位置が届いたら全員が収まるよう調整するため hasFitted は立てない）
             mapView.controller.setZoom(15.0)
             mapView.controller.setCenter(center)
@@ -191,7 +227,16 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
         mapView.invalidate()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent {
+                val event = it.nativeKeyEvent
+                isOperating && tvKeys.handle(
+                    event.keyCode, event.action == KeyEvent.ACTION_DOWN, event.repeatCount
+                )
+            }
+    ) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
 
         Column(
@@ -259,19 +304,47 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
             }
         }
 
-        FloatingActionButton(
-            onClick = { viewModel.refreshLocations() },
+        if (isOperating) {
+            // 左下の出典の表示を隠さないよう、下の中央に置く
+            Card(modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)) {
+                Text(
+                    text = "上下左右：スクロール\n決定：拡大 ／ 長押し：縮小（連続）\n戻る：全員の表示に戻る",
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp)
+                .padding(16.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(24.dp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+            if (isTv) {
+                // 操作中もフォーカスはこのボタンに置いたまま、キーを地図の操作に使う
+                ExtendedFloatingActionButton(
+                    onClick = { isOperating = true },
+                    icon = { Icon(Icons.Default.Place, contentDescription = null) },
+                    text = { Text(if (isOperating) "地図を操作中" else "地図を操作") },
+                    modifier = Modifier
+                        .focusRequester(operateFocus)
+                        .focusFrame(FloatingActionButtonDefaults.extendedFabShape)
                 )
-            } else {
-                Icon(Icons.Default.Refresh, contentDescription = "再読み込み")
+            }
+            FloatingActionButton(
+                onClick = { viewModel.refreshLocations() },
+                modifier = Modifier.focusFrame(FloatingActionButtonDefaults.shape)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = "再読み込み")
+                }
             }
         }
     }
