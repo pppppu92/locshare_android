@@ -79,7 +79,7 @@ Anyone with the URL can read every member's location and overwrite rows. Do not 
 Open the app → Settings tab. A new display name or GAS URL saved while recording is used right away, without waiting for the usual interval.
 
 - Display name: the label shown on the map. Required; nothing is uploaded until it is set.
-- Notify when another member starts moving (off by default): while this device is recording, at each upload timing it reads all rows and notifies when another member's tier changes from STATIONARY to a moving tier. The first check after turning it on only records the current state. Rows written by the old script (no `tier`) never trigger it.
+- Notify when another member starts moving (off by default): while this device is recording, at each upload timing (at least about every 10 min while stationary) it reads all rows and notifies when another member's tier changes from STATIONARY to a moving tier, or when a member who is STATIONARY again is over 150 m away from the previous place. The first check after turning it on only records the current state. Rows written by the old script (no `tier`) never trigger it.
 - GAS URL: paste the shared `/exec` URL → Save. It must start with `https://script.google.com/` and end with `/exec`. Saving an empty value clears it.
 - Map center (optional): `latitude,longitude` (e.g. copied from Google Maps; full-width characters are normalized). The Map tab centers on this point and zooms so every member fits. Saving an empty value clears it.
 
@@ -126,7 +126,7 @@ After 10 min without remote input the auto-refresh pauses; press any button on t
   | CYCLING | < 7 m/s | 30 s | 1 min |
   | VEHICLE | ≥ 7 m/s | 15 s | 15 s |
 
-  Faster tiers apply immediately; slower tiers after 3 consecutive slower estimates, or STATIONARY after 5 min within 100 m. While stationary, the location is checked every 10 min, so leaving can take about that long to show up.
+  Faster tiers apply immediately; slower tiers after 3 consecutive slower estimates, or STATIONARY after 5 min within 100 m. While stationary, the location is checked every 10 min; when the device's motion sensor fires, it is checked every 60 s for up to 5 min, so leaving usually shows up within a few minutes (up to about 10 min without the sensor, or right after a false alarm).
 - Fixes with unknown accuracy or worse than 100 m are ignored while a better one arrived within the tier's upload interval, so the marker does not jump.
 - Only the newest pending fix is sent (overwriting the member's row) at the tier's upload interval and right after a tier change; older pending fixes are discarded after a successful upload. Failed uploads are retried with exponential backoff (30 s up to 10 min).
 - Each upload also sends the smoothed speed estimate (`speed_mps`, m/s; empty until the first estimate). The Map tab shows it as km/h (時速○km) next to each member.

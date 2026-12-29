@@ -11,10 +11,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.TriggerEvent
+import android.hardware.TriggerEventListener
 import android.location.Location
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -83,13 +89,49 @@ class LocationForegroundService : Service() {
     private var lastReliableNanos: Long? = null
     // 失敗した送信を再試行するタイマー (uploadMutex 内でのみ更新。stopMonitoring での取り消しを除く)
     @Volatile private var retryJob: Job? = null
-    // 前回取得した各メンバーの速度段階 (uploadMutex 内でのみ更新。startMonitoring でのリセットを除く)
-    private var knownTiers: Map<String, String?>? = null
+    // 前回取得した各メンバーの位置 (uploadMutex 内でのみ更新。startMonitoring でのリセットを除く)
+    private var knownMembers: Map<String, SharedLocation>? = null
+    // 静止中の見張りの状態と、測位が届かなくても先へ進めるタイマー
+    // (recordMutex 内でのみ更新。startMonitoring でのリセットと stopMonitoring での取り消しを除く)
+    @Volatile private var watch = StationaryWatch()
+    @Volatile private var watchJob: Job? = null
+    private val sensorManager by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager }
+    // 端末が大きく動いたことを低消費電力で知らせるセンサー (権限は不要)。ない端末では null
+    private val motionSensor by lazy { sensorManager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION) }
+
+    // 一度反応すると登録は自動で外れる
+    private val motionListener = object : TriggerEventListener() {
+        override fun onTrigger(event: TriggerEvent?) {
+            // 測位の間隔を変え終わる前に、端末がスリープに戻るのを防ぐ
+            val wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "locshare:motion")
+            // 時間切れによる解放と重なっても例外にならないようにする
+            wakeLock.setReferenceCounted(false)
+            wakeLock.acquire(MOTION_WAKE_LOCK_MILLIS)
+            serviceScope.launch {
+                try {
+                    recordMutex.withLock {
+                        // 反応と同時に動き出しを検知していれば、測位の間隔を戻さない
+                        if (!_isRunning.value || activeTier != SpeedTier.STATIONARY ||
+                            watch.phase != WatchPhase.ARMED
+                        ) return@withLock
+                        Log.i(TAG, "Significant motion detected; probing location")
+                        changeWatch(StationaryWatch(WatchPhase.PROBING, SystemClock.elapsedRealtimeNanos()))
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling significant motion", e)
+                } finally {
+                    if (wakeLock.isHeld) wakeLock.release()
+                }
+            }
+        }
+    }
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             serviceScope.launch {
                 try {
+                    var recorded = false
                     recordMutex.withLock {
                         // 停止後に届いた測位は処理しない (位置更新の再登録を防ぐ)
                         if (!_isRunning.value) return@launch
@@ -106,21 +148,20 @@ class LocationForegroundService : Service() {
                                 )
                             )
                         }
-                        if (lastId == null) return@launch
                         // アップロードされるのは最新の測位のみのため、それより古いログは削除する
                         lastId?.let { locationLogDao.deleteOlderThan(it) }
+                        recorded = lastId != null
                         if (tierState.tier != activeTier) {
                             Log.i(TAG, "Speed tier changed: $activeTier -> ${tierState.tier}")
                             activeTier = tierState.tier
                             forceUpload = true
-                            // 同じコールバックで再登録するとリクエストが置き換わる
-                            // 停止処理と同じロック内で稼働中か確認し、停止後の再登録を防ぐ
-                            synchronized(registrationLock) {
-                                if (_isRunning.value) startLocationUpdates()
-                            }
+                            changeWatch(StationaryWatch())
+                        } else {
+                            advanceWatch()
                         }
                     }
-                    uploadIfDue()
+                    if (recorded) uploadIfDue()
+                    checkMembersIfStationary()
                 } catch (e: Exception) {
                     Log.e(TAG, "Error recording location", e)
                 }
@@ -139,11 +180,57 @@ class LocationForegroundService : Service() {
         updateNotification()
     }
 
+    // 静止中の見張りを、時間の経過に応じて次の状態へ進める (recordMutex 内で呼ぶ)
+    private fun advanceWatch() {
+        if (activeTier != SpeedTier.STATIONARY) return
+        val next = watch.advance(SystemClock.elapsedRealtimeNanos())
+        if (next != watch) changeWatch(next)
+    }
+
+    // 見張りの状態を変え、今の段階と状態に合わせて測位とセンサーを登録し直す (recordMutex 内で呼ぶ)
+    private fun changeWatch(next: StationaryWatch) {
+        // 停止処理と同じロック内で稼働中か確認し、停止後の再登録を防ぐ
+        synchronized(registrationLock) {
+            if (!_isRunning.value) return
+            watch = next
+            // 同じコールバックで再登録するとリクエストが置き換わる
+            startLocationUpdates()
+            // 権限がなく監視を停止した場合は、センサーを登録しない
+            if (!_isRunning.value) return
+            sensorManager.cancelTriggerSensor(motionListener, motionSensor)
+            if (activeTier == SpeedTier.STATIONARY && next.phase == WatchPhase.ARMED) {
+                // センサーがない端末では、静止中の間隔の測位だけで動き出しを判定する
+                motionSensor?.let {
+                    if (!sensorManager.requestTriggerSensor(motionListener, it)) {
+                        Log.w(TAG, "Failed to register significant motion sensor")
+                    }
+                }
+            }
+            watchJob?.cancel()
+            val wait = when {
+                activeTier != SpeedTier.STATIONARY -> null
+                next.phase == WatchPhase.PROBING -> PROBE_DURATION_MS
+                next.phase == WatchPhase.COOLDOWN -> PROBE_COOLDOWN_MS
+                else -> null
+            }
+            // 測位が届かないときも、短い間隔の測位を続けない
+            watchJob = wait?.let {
+                serviceScope.launch {
+                    delay(it)
+                    recordMutex.withLock { advanceWatch() }
+                }
+            }
+        }
+    }
+
     // 1 件の測位を速度段階と静止の判定に反映する (recordMutex 内で呼ぶ)
     // 保存と送信の対象にするなら true、精度が悪い測位や、早く届いて段階が変わらない測位なら false
     private fun updateTier(fix: FixSample): Boolean {
         val previousTier = tierState.tier
-        if (shouldIgnoreFix(lastReliableNanos, previousTier, fix)) return false
+        // 探り測位の間は、精度が悪くても、誤差を超えて離れたかどうかの判定には使う
+        val probing = previousTier == SpeedTier.STATIONARY && watch.phase == WatchPhase.PROBING
+        val inaccurate = shouldIgnoreFix(lastReliableNanos, previousTier, fix)
+        if (inaccurate && !(probing && !shouldIgnoreFix(lastReliableNanos, previousTier, fix, PROBE_IGNORE_MS))) return false
         if (fix.isReliable) lastReliableNanos = fix.elapsedRealtimeNanos
         // 他のアプリの測位などで段階の間隔より早く届いた測位は、加速したかどうかだけを判定する
         // (通常の測位も時刻が揺れるため、間隔の半分より短いものだけを対象にする)
@@ -154,7 +241,7 @@ class LocationForegroundService : Service() {
         val result = applyStationary(anchor, previousTier, updated, fix)
         anchor = result.anchor
         tierState = result.state
-        if (early && tierState.tier == previousTier) return false
+        if ((early || inaccurate) && tierState.tier == previousTier) return false
         lastProcessedNanos = fix.elapsedRealtimeNanos
         return true
     }
@@ -167,6 +254,23 @@ class LocationForegroundService : Service() {
         uploadAndCheckMembersLocked()
     }
 
+    // 静止中は送信の間隔が長いため、送信を待たずに他のメンバーの移動を確認する
+    private suspend fun checkMembersIfStationary() = uploadMutex.withLock {
+        if (!_isRunning.value || activeTier != SpeedTier.STATIONARY) return@withLock
+        checkMembersLocked(System.currentTimeMillis(), STATIONARY_MEMBER_CHECK_INTERVAL_MILLIS)
+    }
+
+    // 前回の確認から minInterval が過ぎていれば、他のメンバーの移動を確認する (uploadMutex 内で呼ぶ)
+    private suspend fun checkMembersLocked(now: Long, minInterval: Long) {
+        if (!shouldCheckMembers(lastMemberCheckAt, now, minInterval)) return
+        lastMemberCheckAt = now
+        try {
+            checkMemberMoves()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking member moves", e)
+        }
+    }
+
     // 最新の測位を送信し、同じタイミングで他のメンバーの移動を確認する (uploadMutex 内で呼ぶ)
     private suspend fun uploadAndCheckMembersLocked() {
         val now = System.currentTimeMillis()
@@ -176,14 +280,7 @@ class LocationForegroundService : Service() {
         }
         updateNotification()
         // 送信の成否にかかわらず、同じタイミングで他のメンバーの移動開始を確認する (全件取得は間引く)
-        if (shouldCheckMembers(lastMemberCheckAt, now)) {
-            lastMemberCheckAt = now
-            try {
-                checkMemberMoves()
-            } catch (e: Exception) {
-                Log.e(TAG, "Error checking member moves", e)
-            }
-        }
+        checkMembersLocked(now, MEMBER_CHECK_MIN_INTERVAL_MILLIS)
     }
 
     // 失敗していれば、次の測位を待たずに、待ち時間の後で最新の測位を再送する (uploadMutex 内で呼ぶ)
@@ -277,7 +374,8 @@ class LocationForegroundService : Service() {
         anchor = null
         lastProcessedNanos = null
         lastReliableNanos = null
-        knownTiers = null
+        knownMembers = null
+        watch = StationaryWatch()
         lastMemberCheckAt = 0L
         // 再開直後は失敗の待ちを解除し、次の測位で必ずアップロードする
         forceUpload = true
@@ -312,7 +410,7 @@ class LocationForegroundService : Service() {
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
         // 静止中でも段階を再判定できるよう、最小移動距離は設定しない
-        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, activeTier.intervalMillis)
+        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, requestIntervalMillis(activeTier, watch.phase))
             // 静止中は動き出しに早く気づけるよう、測位をまとめずに受け取る
             .setMaxUpdateDelayMillis(if (activeTier == SpeedTier.STATIONARY) 0L else activeTier.maxDelayMillis)
             // 他のアプリが測位したときは、その結果も受け取って加速の判定に使う (自分からの測位は増えない)
@@ -365,12 +463,12 @@ class LocationForegroundService : Service() {
     // 有効化後の最初の取得は基準とするだけで通知しない
     private suspend fun checkMemberMoves() {
         if (!settingsRepository.isMoveNotificationEnabled()) {
-            knownTiers = null
+            knownMembers = null
             return
         }
         val list = sheetsUploader.fetchLocations().locations ?: return
-        val previous = knownTiers
-        knownTiers = list.associate { it.id to it.tier }
+        val previous = knownMembers
+        knownMembers = list.associateBy { it.id }
         if (previous != null) {
             detectStartedMoving(previous, list, settingsRepository.getDeviceId()).forEach { notifyMemberMoved(it) }
         }
@@ -386,7 +484,7 @@ class LocationForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, MOVE_CHANNEL_ID)
-            .setContentTitle("${member.name}さんが移動を始めました")
+            .setContentTitle(moveNotificationTitle(member))
             .setContentText("地図で位置を確認できます")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setAutoCancel(true)
@@ -415,8 +513,10 @@ class LocationForegroundService : Service() {
         synchronized(registrationLock) {
             _isRunning.value = false
             fusedLocationClient.removeLocationUpdates(locationCallback)
+            sensorManager.cancelTriggerSensor(motionListener, motionSensor)
         }
         retryJob?.cancel()
+        watchJob?.cancel()
         prefs.edit().putBoolean(KEY_MONITORING, false).apply()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -433,6 +533,7 @@ class LocationForegroundService : Service() {
         synchronized(registrationLock) {
             _isRunning.value = false
             fusedLocationClient.removeLocationUpdates(locationCallback)
+            sensorManager.cancelTriggerSensor(motionListener, motionSensor)
         }
         serviceScope.cancel()
     }
@@ -504,9 +605,18 @@ class LocationForegroundService : Service() {
         /** メンバーの移動確認 (全件取得) の最短間隔 */
         const val MEMBER_CHECK_MIN_INTERVAL_MILLIS = 120_000L
 
+        /** 静止中にメンバーの移動を確認する間隔。測位 (10 分ごと) の時刻の揺れで 1 回飛ばさないよう、少し短くする */
+        const val STATIONARY_MEMBER_CHECK_INTERVAL_MILLIS = 9 * 60_000L
+
+        /** センサーの反応後に、スリープを防ぐ最長の時間 */
+        private const val MOTION_WAKE_LOCK_MILLIS = 10_000L
+
         /** 前回の確認から最短間隔が過ぎているか、時計が過去に戻っていれば、メンバーの移動を確認する */
-        fun shouldCheckMembers(lastCheckAt: Long, now: Long): Boolean =
-            now < lastCheckAt || now - lastCheckAt >= MEMBER_CHECK_MIN_INTERVAL_MILLIS
+        fun shouldCheckMembers(
+            lastCheckAt: Long,
+            now: Long,
+            minInterval: Long = MEMBER_CHECK_MIN_INTERVAL_MILLIS
+        ): Boolean = now < lastCheckAt || now - lastCheckAt >= minInterval
 
         /** 端末の再起動やアプリの更新の前に監視中だったら再開し、再開できなければ通知する */
         fun resumeIfMonitoring(context: Context) {
