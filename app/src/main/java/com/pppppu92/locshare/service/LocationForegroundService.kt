@@ -263,9 +263,11 @@ class LocationForegroundService : Service() {
                 Log.e(TAG, "Failed to start foreground before stopping", e)
             }
             stopMonitoring()
+            notifyStopped(this)
             return
         }
 
+        NotificationManagerCompat.from(this).cancel(STOPPED_NOTIFICATION_ID)
         // 前回の監視の状態を持ち越さない
         _locationAvailable.value = true
         tierState = TierState()
@@ -293,9 +295,10 @@ class LocationForegroundService : Service() {
             }
         } catch (e: Exception) {
             // バックグラウンドからの再起動で OS にフォアグラウンド開始を拒否された場合はクラッシュさせずに終了する
-            // (保存済みの監視状態は保持し、次回の再起動時に再試行する)
+            // (保存済みの監視状態は保持し、次回の端末の再起動時に再試行する)
             Log.e(TAG, "Failed to start foreground", e)
             _isRunning.value = false
+            notifyStopped(this)
             stopSelf()
             return
         }
@@ -479,6 +482,7 @@ class LocationForegroundService : Service() {
         private const val TAG = "LocationForegroundService"
         const val CHANNEL_ID = "location_monitoring_channel"
         const val NOTIFICATION_ID = 1001
+        private const val STOPPED_NOTIFICATION_ID = 1002
         const val MOVE_CHANNEL_ID = "member_move_channel"
         private const val MOVE_NOTIFICATION_ID_BASE = 2000
 
@@ -500,6 +504,49 @@ class LocationForegroundService : Service() {
         /** 前回の確認から最短間隔が過ぎているか、時計が過去に戻っていれば、メンバーの移動を確認する */
         fun shouldCheckMembers(lastCheckAt: Long, now: Long): Boolean =
             now < lastCheckAt || now - lastCheckAt >= MEMBER_CHECK_MIN_INTERVAL_MILLIS
+
+        /** 端末の再起動やアプリの更新の前に監視中だったら再開し、再開できなければ通知する */
+        fun resumeIfMonitoring(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(KEY_MONITORING, false)) return
+            // 「常に許可」でなければ、画面を開かずに位置情報のサービスを始められない
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                try {
+                    context.startForegroundService(
+                        Intent(context, LocationForegroundService::class.java).setAction(ACTION_START)
+                    )
+                    return
+                } catch (e: IllegalStateException) {
+                    // 電池の使用制限などで、OS に開始を拒否された場合
+                    Log.e(TAG, "Failed to resume monitoring", e)
+                }
+            }
+            notifyStopped(context)
+        }
+
+        // 利用者の操作によらず監視が止まったことを知らせる
+        private fun notifyStopped(context: Context) {
+            val openApp = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setContentTitle("位置の記録が止まっています")
+                .setContentText("アプリを開いて記録を開始してください")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setAutoCancel(true)
+                .setContentIntent(openApp)
+                .build()
+            try {
+                NotificationManagerCompat.from(context).notify(STOPPED_NOTIFICATION_ID, notification)
+            } catch (e: SecurityException) {
+                Log.e(TAG, "Notification permission not granted", e)
+            }
+        }
 
         /** intent が null（システムによる再起動）の場合、前回の監視状態に応じて再開または停止する */
         fun resolveAction(action: String?, wasMonitoring: Boolean): String? =
