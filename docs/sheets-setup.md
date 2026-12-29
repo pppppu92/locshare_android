@@ -101,7 +101,7 @@ The TV is view-only: it has no monitoring tab, never uploads its own location, a
    adb connect <ip>:<port>
    ```
 
-4. Install the app. If other devices are also connected to `adb`, set `ANDROID_SERIAL=<ip>:<port>` so that only the TV is targeted.
+4. Install the app. If other devices are also connected to `adb`, set `ANDROID_SERIAL=<serial>` so that only the TV is targeted. Use the name in the first column of `adb devices -l` on the line with `model:Google_TV_Streamer`. It is either `<ip>:<port>` or, when `adb` found the TV automatically, a name like `adb-XXXX._adb-tls-connect._tcp`; in that case `<ip>:<port>` fails with "Connected device with serial ... not found".
 
    ```bash
    ./gradlew installDebug
