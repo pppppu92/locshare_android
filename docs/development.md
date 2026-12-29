@@ -29,7 +29,7 @@ Run the other tasks above in the same way.
 
 ## Google TV
 
-Enable developer options and network debugging on the TV, then `adb connect <tv-ip>:5555` and `./gradlew installDebug`. Enter the GAS URL on the Settings tab (the Google TV app on a phone can be used as a keyboard).
+Enable developer options and Wireless debugging on the TV, pair once with `adb pair <tv-ip>:<pairing-port>`, then `adb connect <tv-ip>:<port>` and `./gradlew installDebug`. Step-by-step instructions for the Google TV Streamer, including entering the GAS URL: [sheets-setup.md](sheets-setup.md#3-add-a-google-tv-streamer-4k-as-a-viewer). TVs that offer only network debugging need no pairing: `adb connect <tv-ip>:5555`.
 
 ## Debugging
 

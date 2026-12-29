@@ -85,6 +85,33 @@ Open the app → Settings tab. A new display name or GAS URL saved while recordi
 
 Each install gets a random device id (stored in SharedPreferences) that identifies its row, so renaming keeps the same row. The settings are not backed up or transferred to a new device, so enter them again there. Reinstalling the app creates a new id and a new row; delete the old row by hand.
 
+## 3. Add a Google TV Streamer (4K) as a viewer
+
+The TV is view-only: it has no monitoring tab, never uploads its own location, and opens on the Map tab, which always auto-refreshes. It adds no row to the spreadsheet. You need a computer with `adb` and this repository on the same network as the Streamer.
+
+1. On the Streamer, open Settings → System → About and select "Android TV OS build" 7 times to unlock developer options.
+2. Settings → System → Developer options → turn on Wireless debugging → "Pair device with pairing code". An IP address with a port and a 6-digit code appear. Menu names may differ between OS versions.
+3. On the computer, pair with that address (first time only), then connect with the IP address and port shown on the Wireless debugging screen itself (a different port from the pairing one):
+
+   ```bash
+   adb pair <ip>:<pairing-port>
+   ```
+
+   ```bash
+   adb connect <ip>:<port>
+   ```
+
+4. Install the app. If other devices are also connected to `adb`, set `ANDROID_SERIAL=<ip>:<port>` so that only the TV is targeted.
+
+   ```bash
+   ./gradlew installDebug
+   ```
+
+5. Open LocShare from the TV's app list and select the Settings tab. Enter the GAS URL → Save; optionally set the map center. No display name is needed. To avoid typing the long URL with the remote, use the keyboard in the Google TV app on a phone and paste it.
+6. Turn Wireless debugging off again when you are done.
+
+After 10 min without remote input the auto-refresh pauses; press any button on the remote to resume it. To update the app later, turn Wireless debugging on, `adb connect` and run `./gradlew installDebug` again (the settings are kept).
+
 ## Behavior
 
 - Recording runs only while monitoring (the foreground service) is on.
