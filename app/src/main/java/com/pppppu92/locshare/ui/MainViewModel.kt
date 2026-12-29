@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pppppu92.locshare.data.SettingsRepository
 import com.pppppu92.locshare.network.GasResult
+import com.pppppu92.locshare.network.Place
 import com.pppppu92.locshare.network.SharedLocation
 import com.pppppu92.locshare.network.SheetsUploader
 import com.pppppu92.locshare.service.LocationForegroundService
@@ -62,6 +63,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // 全員の最新位置（マップ画面用）
     private val _locations = MutableStateFlow<List<SharedLocation>>(emptyList())
     val locations: StateFlow<List<SharedLocation>> = _locations.asStateFlow()
+
+    // シートに登録された場所（マップ画面用）
+    private val _places = MutableStateFlow<List<Place>>(emptyList())
+    val places: StateFlow<List<Place>> = _places.asStateFlow()
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -140,7 +145,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 他のメンバーの移動開始通知のオン/オフを保存する
+     * 他のメンバーの移動・到着通知のオン/オフを保存する
      */
     fun setMoveNotificationEnabled(enabled: Boolean) {
         settingsRepository.setMoveNotificationEnabled(enabled)
@@ -186,6 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     loadFailures = 0
+                    _places.value = fetched.places
                     _locations.value = result
                     _loadError.value = null
                 }

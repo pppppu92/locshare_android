@@ -51,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.repeatOnLifecycle
 import com.pppppu92.locshare.data.SettingsRepository
 import com.pppppu92.locshare.network.SharedLocation
+import com.pppppu92.locshare.service.stayingPlace
 import kotlinx.coroutines.delay
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -81,6 +82,7 @@ private const val TV_TILE_SCALE = 2f
 @Composable
 fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
     val locations by viewModel.locations.collectAsState()
+    val places by viewModel.places.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val loadError by viewModel.loadError.collectAsState()
     val lastInteractionAt by viewModel.lastInteractionAt.collectAsState()
@@ -288,8 +290,10 @@ fun MapScreen(viewModel: MainViewModel, isTv: Boolean = false) {
                                     val label = staleLabel(now, loc.timestamp, loc.tier)
                                     // 更新が止まっている人の速度は古いので表示しない
                                     val speed = if (label == null) formatSpeed(loc.speedMps) else null
+                                    val place = stayingPlace(loc, places)
                                     Text(
-                                        text = "${loc.name} ・ ${formatElapsed(now, loc.timestamp)}" +
+                                        text = loc.name + (place?.let { " ・ ${it.name}" } ?: "") +
+                                            " ・ ${formatElapsed(now, loc.timestamp)}" +
                                             (label?.text ?: "") + (speed?.let { " ・ $it" } ?: ""),
                                         color = if (label?.warning == true) MaterialTheme.colorScheme.error else Color.Unspecified,
                                         fontSize = 12.sp

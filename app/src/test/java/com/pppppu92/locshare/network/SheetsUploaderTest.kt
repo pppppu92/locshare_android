@@ -75,4 +75,18 @@ class SheetsUploaderTest {
     fun parseLocations_returnsEmptyWhenLocationsMissing() {
         assertTrue(SheetsUploader.parseLocations("{}").isEmpty())
     }
+
+    @Test
+    fun parsePlaces_skipsInvalidRowsAndAcceptsOldScript() {
+        val input = """{"locations":[],"places":[
+            {"name":"自宅","latitude":35.5,"longitude":139.5,"radius":150},
+            {"name":"","latitude":35.5,"longitude":139.5,"radius":150},
+            {"name":"学校","latitude":null,"longitude":139.5,"radius":150},
+            {"name":"職場","latitude":35.5,"longitude":139.5,"radius":null}
+        ]}"""
+
+        assertEquals(listOf(Place("自宅", 35.5, 139.5, 150.0)), SheetsUploader.parsePlaces(input))
+        // 古い GAS スクリプトは places を返さない
+        assertTrue(SheetsUploader.parsePlaces("""{"locations":[]}""").isEmpty())
+    }
 }
