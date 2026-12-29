@@ -202,7 +202,7 @@ class LocationForegroundService : Service() {
     private fun scheduleRetry() {
         retryJob?.cancel()
         val failed = _uploadStatus.value
-        if (!_isRunning.value || failed.consecutiveFailures == 0 || !sheetsUploader.isConfigured) return
+        if (!_isRunning.value || failed.consecutiveFailures == 0) return
         retryJob = serviceScope.launch {
             delay(retryDelayMillis(failed.consecutiveFailures, failed.lastResult))
             // 送信後の再予約がこのタイマーを取り消しても送信処理が中断しないよう、別のジョブで送信する
@@ -253,6 +253,16 @@ class LocationForegroundService : Service() {
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
     private fun startMonitoring() {
+        // 監視中なら (設定が変わったとき)、失敗の待ちを解除して測位し直し、すぐに送信する
+        if (_isRunning.value) {
+            forceUpload = true
+            // 直前の測位から間がなくても、次の測位を早すぎるとして捨てない
+            lastProcessedNanos = null
+            _uploadStatus.value = _uploadStatus.value.copy(consecutiveFailures = 0, lastResult = GasResult.OK)
+            startLocationUpdates()
+            return
+        }
+
         // 位置情報の権限がなければ監視を開始せず、保存済みの監視状態もオフに戻す
         val hasPermission = listOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
@@ -348,10 +358,10 @@ class LocationForegroundService : Service() {
         }
     }
 
-    // 未送信がなければ null、送信を試みた場合は送信の結果を返す
+    // 未送信がないか、URL・表示名が未設定なら null、送信を試みた場合は送信の結果を返す
     private suspend fun uploadPending(): GasResult? {
         val logs = locationLogDao.getAll()
-        if (logs.isEmpty()) return null
+        if (logs.isEmpty() || !sheetsUploader.isConfigured) return null
         // 送信中に測位で更新されても段階と速度の組がずれないよう、一度に読み取る
         val state = tierState
         // 静止を伝える送信では速度を 0 にする

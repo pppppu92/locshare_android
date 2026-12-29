@@ -76,7 +76,7 @@ Anyone with the URL can read every member's location and overwrite rows. Do not 
 
 ## 2. Configure each member's app
 
-Open the app → Settings tab:
+Open the app → Settings tab. A new display name or GAS URL saved while recording is used right away, without waiting for the usual interval.
 
 - Display name: the label shown on the map. Required; nothing is uploaded until it is set.
 - Notify when another member starts moving (off by default): while this device is recording, at each upload timing it reads all rows and notifies when another member's tier changes from STATIONARY to a moving tier. The first check after turning it on only records the current state. Rows written by the old script (no `tier`) never trigger it.
