@@ -110,6 +110,8 @@ The TV is view-only: it has no monitoring tab, never uploads its own location, a
 5. Open LocShare from the TV's app list and select the Settings tab. Enter the GAS URL → Save; optionally set the map center. No display name is needed. To avoid typing the long URL with the remote, use the keyboard in the Google TV app on a phone and paste it.
 6. Turn Wireless debugging off again when you are done.
 
+To move the map, select 地図を操作 on the Map tab (focused when the tab opens). The arrow keys then scroll, OK zooms in, holding OK keeps zooming out, and Back returns to the view that fits every member. While this is active, refreshes update the markers but do not move the map.
+
 After 10 min without remote input the auto-refresh pauses; press any button on the remote to resume it. To update the app later, turn Wireless debugging on, `adb connect` and run `./gradlew installDebug` again (the settings are kept).
 
 ## Behavior
