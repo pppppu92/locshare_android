@@ -17,6 +17,9 @@
     <!-- 端末の再起動後に監視を再開するため -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 動き出しの検知後、測位の間隔を変え終わるまでスリープを防ぐため -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- ネットワーク状態 (osmdroid のタイル取得用) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 

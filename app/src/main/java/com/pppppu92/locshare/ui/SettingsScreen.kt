@@ -183,7 +183,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 )
             }
             Text(
-                text = "自分が記録中のときだけ、送信のタイミング（速度に応じて2〜20分ごと、段階の変化時は即時）で確認します。",
+                text = "自分が記録中のときだけ、移動の速さに応じて2〜10分ごとに確認します。",
                 style = MaterialTheme.typography.bodySmall
             )
             Text(

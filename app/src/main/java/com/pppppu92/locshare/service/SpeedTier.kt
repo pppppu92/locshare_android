@@ -39,9 +39,14 @@ val FixSample.isReliable: Boolean
 
 // 精度のよい測位がその段階の送信間隔内に届いていれば、精度の悪い測位は使わない
 // (それより長く届いていなければ、位置の共有が止まらないよう精度が悪くても使う)
-fun shouldIgnoreFix(lastReliableNanos: Long?, tier: SpeedTier, fix: FixSample): Boolean =
+fun shouldIgnoreFix(
+    lastReliableNanos: Long?,
+    tier: SpeedTier,
+    fix: FixSample,
+    ignoreMillis: Long = tier.maxDelayMillis
+): Boolean =
     !fix.isReliable && lastReliableNanos != null &&
-        (fix.elapsedRealtimeNanos - lastReliableNanos) / 1_000_000 < tier.maxDelayMillis
+        (fix.elapsedRealtimeNanos - lastReliableNanos) / 1_000_000 < ignoreMillis
 
 data class TierState(
     val tier: SpeedTier = SpeedTier.WALKING,
