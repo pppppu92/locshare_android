@@ -26,7 +26,7 @@ class SettingsRepository(context: Context) {
         prefs.edit().putString(KEY_USER_NAME, name.trim()).apply()
     }
 
-    /** 他のメンバーが移動を始めたときに通知するか。既定はオフ */
+    /** 他のメンバーの移動開始と、登録した場所への到着を通知するか。既定はオフ */
     fun isMoveNotificationEnabled(): Boolean = prefs.getBoolean(KEY_MOVE_NOTIFICATION, false)
 
     fun setMoveNotificationEnabled(enabled: Boolean) {

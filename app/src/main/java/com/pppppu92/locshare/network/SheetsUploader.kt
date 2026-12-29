@@ -27,8 +27,15 @@ data class SharedLocation(
     val speedMps: Double? = null
 )
 
-/** 全員の位置の取得結果。locations は result が OK のときだけ null でない */
-data class FetchResult(val result: GasResult, val locations: List<SharedLocation>? = null)
+/** シートの「場所」タブに登録された場所 (自宅・学校など) */
+data class Place(val name: String, val latitude: Double, val longitude: Double, val radiusMeters: Double)
+
+/** 全員の位置と登録された場所の取得結果。locations は result が OK のときだけ null でない */
+data class FetchResult(
+    val result: GasResult,
+    val locations: List<SharedLocation>? = null,
+    val places: List<Place> = emptyList()
+)
 
 /**
  * Google Apps Script (Web App) へ位置情報を送信・取得するクラス
@@ -102,20 +109,16 @@ class SheetsUploader(
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string()
                 // GAS のエラーページ (HTTP 200 の HTML) は JSON として解析できない
-                val locations = if (response.isSuccessful && body != null) {
+                val fetched = if (response.isSuccessful && body != null) {
                     try {
-                        parseLocations(body)
+                        FetchResult(GasResult.OK, parseLocations(body), parsePlaces(body))
                     } catch (e: JSONException) {
                         null
                     }
                 } else {
                     null
                 }
-                if (locations == null) {
-                    FetchResult(logFailure("fetch locations", response.code, body))
-                } else {
-                    FetchResult(GasResult.OK, locations)
-                }
+                fetched ?: FetchResult(logFailure("fetch locations", response.code, body))
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error when fetching locations", e)
@@ -208,6 +211,26 @@ class SheetsUploader(
                 )
             }
             return result
+        }
+
+        /**
+         * JSON文字列の "places" を [Place] の一覧に変換する。古い GAS スクリプトで "places" が無い場合は空リスト
+         * シートに手で書かれるため、名前が空、または緯度・経度・半径が数値でないエントリはスキップする
+         */
+        fun parsePlaces(json: String): List<Place> {
+            val array = JSONObject(json).optJSONArray("places") ?: return emptyList()
+            return (0 until array.length()).mapNotNull { i ->
+                val obj = array.optJSONObject(i) ?: return@mapNotNull null
+                val place = Place(
+                    name = obj.optString("name"),
+                    latitude = obj.optDouble("latitude", Double.NaN),
+                    longitude = obj.optDouble("longitude", Double.NaN),
+                    radiusMeters = obj.optDouble("radius", Double.NaN)
+                )
+                place.takeIf {
+                    it.name.isNotBlank() && !it.latitude.isNaN() && !it.longitude.isNaN() && !it.radiusMeters.isNaN()
+                }
+            }
         }
     }
 }

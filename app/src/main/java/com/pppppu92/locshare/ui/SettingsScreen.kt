@@ -173,7 +173,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "他のメンバーが移動を始めたら通知する",
+                    text = "他のメンバーの移動開始と、登録した場所への到着を通知する",
                     modifier = Modifier.weight(1f)
                 )
                 Switch(

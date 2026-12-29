@@ -459,22 +459,25 @@ class LocationForegroundService : Service() {
         return result
     }
 
-    // 通知がオンのときだけ全員の位置を取得し、静止から移動に変わったメンバーを通知する
+    // 通知がオンのときだけ全員の位置を取得し、移動を始めた、または登録された場所に着いたメンバーを通知する
     // 有効化後の最初の取得は基準とするだけで通知しない
     private suspend fun checkMemberMoves() {
         if (!settingsRepository.isMoveNotificationEnabled()) {
             knownMembers = null
             return
         }
-        val list = sheetsUploader.fetchLocations().locations ?: return
+        val fetched = sheetsUploader.fetchLocations()
+        val list = fetched.locations ?: return
         val previous = knownMembers
         knownMembers = list.associateBy { it.id }
         if (previous != null) {
-            detectStartedMoving(previous, list, settingsRepository.getDeviceId()).forEach { notifyMemberMoved(it) }
+            detectMoves(previous, list, fetched.places, settingsRepository.getDeviceId()).forEach {
+                notifyMemberMoved(it, moveNotificationTitle(previous.getValue(it.id), it, fetched.places))
+            }
         }
     }
 
-    private fun notifyMemberMoved(member: SharedLocation) {
+    private fun notifyMemberMoved(member: SharedLocation, title: String) {
         val manager = NotificationManagerCompat.from(this)
         if (!manager.areNotificationsEnabled()) return
         val pendingIntent = PendingIntent.getActivity(
@@ -484,7 +487,7 @@ class LocationForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, MOVE_CHANNEL_ID)
-            .setContentTitle(moveNotificationTitle(member))
+            .setContentTitle(title)
             .setContentText("地図で位置を確認できます")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setAutoCancel(true)
