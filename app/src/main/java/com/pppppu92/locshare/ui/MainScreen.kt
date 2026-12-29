@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.pppppu92.locshare.network.GasResult
 import com.pppppu92.locshare.service.LocationForegroundService
 import com.pppppu92.locshare.service.UploadHealth
@@ -41,7 +42,7 @@ internal fun permissionWarning(
     hasBackgroundLocation: Boolean
 ): String? = when {
     !hasFineLocation || !hasNotification ->
-        "位置情報と通知権限を許可してください（位置の記録と記録中の通知表示に使用します）。"
+        "「正確な位置情報」と通知権限を許可してください（位置の記録と記録中の通知表示に使用します）。ダイアログが表示されない場合は、アプリの設定から許可してください。"
     !hasBackgroundLocation ->
         "位置情報を「常に許可」に設定してください（未設定の場合、アプリがシステムに終了された後に記録を自動で再開できません）。"
     else -> null
@@ -69,86 +70,49 @@ fun MainScreen(viewModel: MainViewModel) {
         }
     }
 
-    // 権限状態の保持
-    var hasFineLocationPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-
-    var hasNotificationPermission by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
-            }
-        )
-    }
-
     fun isGranted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    fun isNotificationGranted(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || isGranted(Manifest.permission.POST_NOTIFICATIONS)
+
+    // 権限状態の保持
+    var hasFineLocationPermission by remember { mutableStateOf(isGranted(Manifest.permission.ACCESS_FINE_LOCATION)) }
+    var hasNotificationPermission by remember { mutableStateOf(isNotificationGranted()) }
     var hasBackgroundLocationPermission by remember {
         mutableStateOf(isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
     }
 
-    // バックグラウンドの位置情報のリクエストランチャー（Android 10 のみダイアログで要求できる）
-    val backgroundPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasBackgroundLocationPermission = granted
-    }
-
-    // アプリの設定画面から戻ったときに権限状態を取り直す
-    val settingsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
+    // 権限のダイアログや設定画面から戻ったときも含め、前面に出るたびに取り直す
+    LifecycleResumeEffect(Unit) {
         hasFineLocationPermission = isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
-        hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            isGranted(Manifest.permission.POST_NOTIFICATIONS)
+        hasNotificationPermission = isNotificationGranted()
         hasBackgroundLocationPermission = isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        onPauseOrDispose { }
     }
 
-    // Android 11 以降はダイアログで「常に許可」を選べないため、設定画面へ誘導する
-    fun requestBackgroundLocation() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            settingsLauncher.launch(
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", context.packageName, null)
-                )
-            )
-        } else {
-            backgroundPermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        }
-    }
-
-    // 権限リクエストランチャー
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        hasFineLocationPermission = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            hasNotificationPermission = permissions[Manifest.permission.POST_NOTIFICATIONS] == true
-        }
-    }
+    ) { }
 
-    fun checkAndRequestPermissions() {
-        val permissionsToRequest = mutableListOf(
+    fun requestPermissions() {
+        val permissions = mutableListOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+            permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        permissionLauncher.launch(permissionsToRequest.toTypedArray())
+        permissionLauncher.launch(permissions.toTypedArray())
+    }
+
+    fun openAppSettings() {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            )
+        )
     }
 
     val needsForegroundPermissions = !hasFineLocationPermission || !hasNotificationPermission
@@ -203,15 +167,19 @@ fun MainScreen(viewModel: MainViewModel) {
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    if (needsForegroundPermissions) checkAndRequestPermissions() else requestBackgroundLocation()
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error
-                                )
-                            ) {
-                                Text(if (needsForegroundPermissions) "権限を許可する" else "「常に許可」に設定する")
+                            if (needsForegroundPermissions) {
+                                Button(
+                                    onClick = { requestPermissions() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error
+                                    )
+                                ) {
+                                    Text("権限を許可する")
+                                }
+                            }
+                            // 拒否が続くとダイアログは表示されず、「常に許可」はダイアログで選べないため、設定画面も開けるようにする
+                            OutlinedButton(onClick = { openAppSettings() }) {
+                                Text("アプリの設定を開く")
                             }
                         }
                     }
@@ -277,10 +245,11 @@ fun MainScreen(viewModel: MainViewModel) {
                 // ON/OFF切り替えボタン
                 Button(
                     onClick = {
-                        if (!hasFineLocationPermission) {
-                            checkAndRequestPermissions()
-                        } else {
+                        // 停止は権限がなくてもできるようにする
+                        if (isRunning || hasFineLocationPermission) {
                             viewModel.toggleMonitoringService()
+                        } else {
+                            requestPermissions()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
